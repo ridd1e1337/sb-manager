@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.134
+
+- 每日证书续签检查（`sb cert renew`，定时器 `sb-acme-renew`）不再无条件重启 sing-box：只有 acme.sh 真正换了证书时才重新部署并重启。
+  之前每天都会重启一次，所有客户端连接（尤其 AnyTLS 这类长连接复用）在随机时间整体断开。
+
 ## 0.1.0-alpha.133
 
 - 节点新增「对外端口」：`sb node add … --public-port N`、`sb node set ID --public-port N|none`，表单「高级」里同名一项。

@@ -322,10 +322,19 @@ _cert_issue() {
 }
 cert_issue() { with_state_transaction cert-issue _cert_issue "$@"; }
 
+# The fingerprint of a deployed certificate, empty when it is missing.
+cert_fingerprint() {
+  local file="$SBM_CERTS/$1/fullchain.pem"
+  [[ -s "$file" ]] || return 0
+  sha256sum "$file" 2>/dev/null | awk '{print $1}'
+}
+
 _cert_renew() {
-  local quiet=${1:-0}
+  local quiet=${1:-0} d
+  local -A before=()
   [[ -x "$SBM_ACME_BIN" ]] || { [[ "$quiet" == 1 ]] || log_warn "acme.sh 尚未安装。"; return 0; }
   cert_load_dns_env
+  while IFS= read -r d; do before[$d]=$(cert_fingerprint "$d"); done < <(jq -r '.certificates[].domain' "$SBM_STATE")
   if [[ "$quiet" == 1 ]]; then
     acme_run_timed 'ACME 定时续签' "$SBM_ACME_CRON_TIMEOUT" '0' \
       --home "$SBM_ACME_HOME" --config-home "$SBM_ACME_CONFIG" --cert-home "$SBM_ACME_CERT_HOME" \
@@ -335,8 +344,12 @@ _cert_renew() {
       --home "$SBM_ACME_HOME" --config-home "$SBM_ACME_CONFIG" --cert-home "$SBM_ACME_CERT_HOME" \
       --cron || return $?
   fi
-  local d
-  while IFS= read -r d; do cert_hook "$d" || return 1; done < <(jq -r '.certificates[].domain' "$SBM_STATE")
+  # Restarting the core drops every client connection, so only a certificate
+  # that acme.sh actually replaced is redeployed; an unchanged one is left alone.
+  while IFS= read -r d; do
+    [[ "$(cert_fingerprint "$d")" != "${before[$d]-}" ]] || continue
+    cert_hook "$d" || return 1
+  done < <(jq -r '.certificates[].domain' "$SBM_STATE")
 }
 cert_renew() {
   local rc=0
