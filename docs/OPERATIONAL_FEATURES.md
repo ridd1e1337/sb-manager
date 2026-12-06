@@ -136,16 +136,11 @@ Naive TCP、ShadowTLS 都按唯一 SNI 分流；添加、删除、启停、修�
 节点必须使用与网站不同的域名，且不能开启隐藏 SNI 的 ECH。SS、Snell、
 VMess Tunnel 和 QUIC 协议不在该 TCP/SNI 接入范围内。
 
-Caddy 沿用 HTTP 网站配置并增加 L4 listener wrapper。从 alpha.59 起，缺少 L4
-时默认从 Caddy 官方构建接口下载带现有插件的程序；校验 CPU 架构、正式版本、
-模块集合和网站配置后才接入。官方构建不可用时保持现状并报错，不自动在 VPS
-安装编译工具。接入完成后自动启用下方的 Caddy 程序维护。
-
-确需本机编译时，可显式使用 `sb mux setup --server caddy --build-caddy`。
-该方式固定 `xcaddy`/`caddy-l4` 源码版本并通过 Go 校验数据库验证模块；缺少
-合适 Go 时，从官方元数据取 SHA-256 校验下载。编译需要约 1.8 GB 可用磁盘；
-Go 模块、构建缓存与工具链均限制在本次临时目录，成功后删除，失败资料受一天
-保留策略管理。基础安装不安装编译工具。
+Caddy 只有在现有程序已经带 L4 模块时才能接入（沿用 HTTP 网站配置并增加 L4
+listener wrapper）。从本版起不再替换 Caddy：官方 APT 版 Caddy 不带 L4，官方构建
+接口也已无法提供带 caddy-l4 的程序，此时 `sb mux setup` 直接报错，不改动机器。
+Caddy 机器上的 Reality 节点请用 `sb reality attach`（不需要 L4）；其他 TLS 节点
+请使用独立端口。
 
 Nginx 使用现有进程的 Stream 模块：公网 TCP/443 按 SNI 分流，网站 TLS
 监听移到本机端口。Stream 向网站发送 PROXY 协议以保留真实客户端地址；

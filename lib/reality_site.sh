@@ -316,11 +316,27 @@ reality_site_status() {
     "网站：https://\(.domain)","节点：\(.node_id) / sing-box VLESS Vision Reality", "TCP入口：443 → 网站 127.0.0.1:\(.backend_port)","网站程序：\(.server)" end' "$SBM_STATE"
 }
 
+# For the panel: which Reality-with-website shape is in use, and how many
+# local HTTPS sites exist (the one-click site is only offered when there are none).
+reality_site_status_json() {
+  local sites=0
+  sites=$(reality_site_local_sites | grep -c . || true)
+  jq -c --argjson sites "${sites:-0}" '
+    (if .reality_origin.mode=="attach" then "attach" elif .reality_origin!=null then "legacy"
+     elif .reality_site.enabled==true then "site" else "none" end) as $mode |
+    {mode:$mode, in_use:($mode!="none"), local_sites:$sites, offer_setup:($mode=="none" and $sites==0),
+     domain:(.reality_origin.domain // .reality_site.domain // null),
+     node_id:(.reality_origin.node_id // .reality_site.node_id // null),
+     server:(.reality_origin.server // .reality_site.server // null)}' "$SBM_STATE"
+}
+
 reality_site_cli() {
   local action=${1:-status} domain server=nginx id='' security=false origin=false redirect=''
   (($# == 0)) || shift
   case "$action" in
-    status) (($# == 0)) || usage_die '用法：sb reality status'
+    status)
+      if [[ ${1:-} == --json ]]; then reality_site_status_json; return; fi
+      (($# == 0)) || usage_die '用法：sb reality status [--json]'
       if reality_origin_enabled; then reality_origin_status; else reality_site_status; fi;;
     detach) (($# == 0)) || usage_die '用法：sb reality detach'
       if reality_origin_enabled; then reality_origin_detach; else reality_site_detach; fi;;

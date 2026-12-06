@@ -1472,8 +1472,206 @@
    "label": "网站与端口",
    "sections": [
     {
-     "title": "443 端口复用",
-     "note": "让多个 TLS 节点共用同一个端口（通常是 443），按客户端访问的域名（SNI）分到各自的节点。",
+     "title": "Reality 偷自己（用本机网站伪装）",
+     "note": "Reality 节点认得出自己的客户端：认出来就代理，认不出来（探测、扫描、浏览器）就原样交给伪装网站，所以它不需要自己的证书，也不需要上面的 443 分流。本机已有网站时用「与本机网站共用 443」；本机还没有网站时才会出现「一键建站」。",
+     "status": {
+      "cmd": [
+       "reality",
+       "status",
+       "--json"
+      ],
+      "items": [
+       {
+        "label": "状态",
+        "path": "mode",
+        "map": {
+         "none": "未使用",
+         "attach": "与本机网站共用 443",
+         "site": "一键建站",
+         "legacy": "旧版接入"
+        }
+       },
+       {
+        "label": "伪装域名",
+        "path": "domain",
+        "kind": "mono",
+        "hide_empty": true
+       },
+       {
+        "label": "节点",
+        "path": "node_id",
+        "kind": "mono",
+        "hide_empty": true
+       },
+       {
+        "label": "网站程序",
+        "path": "server",
+        "kind": "mono",
+        "hide_empty": true
+       },
+       {
+        "label": "本机网站",
+        "path": "local_sites"
+       }
+      ]
+     },
+     "actions": [
+      {
+       "label": "查看",
+       "args": [
+        "reality",
+        "status"
+       ],
+       "show": true
+      },
+      {
+       "label": "与本机网站共用 443",
+       "args": [
+        "reality",
+        "attach",
+        "{domain}"
+       ],
+       "fields": [
+        {
+         "key": "domain",
+         "label": "伪装域名",
+         "kind": "text",
+         "required": true,
+         "placeholder": "la.example.com",
+         "note": "直连本机（未套 Cloudflare）的网站域名，或新的子域名（灰云指向本机；配置了 Cloudflare DNS 凭据时自动添加，Nginx 机器的证书也由它签发）。先用「查看本机网站」确认"
+        },
+        {
+         "key": "node",
+         "label": "使用的节点",
+         "kind": "select",
+         "source": {
+          "key": "node",
+          "label": "节点",
+          "cmd": [
+           "node",
+           "list",
+           "--json"
+          ],
+          "value": "id",
+          "text": "name",
+          "filter": {
+           "protocol": [
+            "vless"
+           ]
+          }
+         },
+         "flag": "--node",
+         "empty_label": "自动（沿用同域名的 Reality 节点，没有则新建）"
+        },
+        {
+         "key": "redirect",
+         "label": "新子域名被探测时跳转到",
+         "kind": "text",
+         "flag": "--redirect",
+         "placeholder": "https://www.example.com",
+         "note": "只对新子域名有效；留空则返回 404"
+        }
+       ],
+       "confirm": "本机 Caddy 或 Nginx 网站继续占用 443，套不套 Cloudflare 都行：Cloudflare 来源照常进网站，其他来源进 Reality，未认证的连接交给本机网站程序新增的回落入口（直连网站照常打开，但 sing-box 不传访客 IP；套 Cloudflare 的网站在那里不出示真实证书）。会修改网站配置（带标记，可完整解除）、添加 nftables 重定向，UFW 开启时放行节点端口；失败时自动恢复。需要 Caddy 2.7 或 Nginx 1.19.4 以上；Nginx 用新子域名做伪装时需已配置 Cloudflare DNS 证书。",
+       "primary": true,
+       "when": {
+        "path": "offer_setup",
+        "eq": false
+       }
+      },
+      {
+       "label": "查看本机网站",
+       "args": [
+        "reality",
+        "scan"
+       ]
+      },
+      {
+       "label": "接入新加的网站",
+       "args": [
+        "reality",
+        "resync"
+       ],
+       "confirm": "重新检查本机网站，把之后新加的直连网站接入 Reality 回落入口。"
+      },
+      {
+       "label": "一键建站",
+       "args": [
+        "reality",
+        "setup",
+        "{domain}",
+        "{server?}"
+       ],
+       "primary": false,
+       "fields": [
+        {
+         "key": "domain",
+         "label": "网站域名",
+         "kind": "text",
+         "required": true,
+         "placeholder": "www.example.com",
+         "note": "域名需已解析到这台服务器"
+        },
+        {
+         "key": "server",
+         "label": "网站程序",
+         "kind": "select",
+         "options": [
+          {
+           "value": "nginx",
+           "label": "Nginx"
+          },
+          {
+           "value": "caddy",
+           "label": "Caddy"
+          }
+         ],
+         "empty_label": "默认（Nginx）"
+        },
+        {
+         "key": "node",
+         "label": "使用的节点",
+         "kind": "select",
+         "source": {
+          "key": "node",
+          "label": "节点",
+          "cmd": [
+           "node",
+           "list",
+           "--json"
+          ],
+          "value": "id",
+          "text": "name",
+          "filter": {
+           "protocol": [
+            "vless"
+           ]
+          }
+         },
+         "flag": "--node",
+         "empty_label": "自动（使用 443 上的 VLESS 节点，没有则新建）"
+        }
+       ],
+       "confirm": "只在本机还没有网站时使用：安装 OpenList 网盘和网站程序、准备证书，并让 Reality 占用 443；失败时自动恢复。",
+       "when": {
+        "path": "offer_setup",
+        "eq": true
+       }
+      },
+      {
+       "label": "解除",
+       "args": [
+        "reality",
+        "detach"
+       ],
+       "danger": true,
+       "confirm": "移除 Reality 与网站的接入并停用对应的节点（凭据保留），网站本身恢复原样。"
+      }
+     ]
+    },
+    {
+     "title": "TLS 节点共用 443（Reality 不需要）",
+     "note": "给 VLESS-TLS、Trojan、VMess-WS-TLS 这类自带证书的节点用：按客户端访问的域名（SNI）把 443 分给各个节点，也可以和本机 Nginx 网站一起用。Reality 节点不需要这个，请用下面的「Reality 偷自己」。",
      "status": {
       "cmd": [
        "mux",
@@ -1511,6 +1709,18 @@
          "failed": "异常",
          "test": "测试"
         }
+       },
+       {
+        "label": "网站接入",
+        "path": "website.managed",
+        "kind": "bool",
+        "empty": "否"
+       },
+       {
+        "label": "网站程序",
+        "path": "website.server",
+        "kind": "mono",
+        "hide_empty": true
        }
       ]
      },
@@ -1719,48 +1929,7 @@
        ]
       },
       {
-       "label": "停用",
-       "args": [
-        "mux",
-        "disable"
-       ],
-       "confirm": "停用端口复用，节点恢复使用各自的端口；已加入的节点列表保留。"
-      }
-     ]
-    },
-    {
-     "title": "与现有网站共用 443",
-     "note": "服务器上已有 Nginx 或 Caddy 网站时，让网站和节点共用 443；之后节点增删会自动同步。",
-     "status": {
-      "cmd": [
-       "mux",
-       "status",
-       "--json"
-      ],
-      "items": [
-       {
-        "label": "已接入",
-        "path": "website.managed",
-        "kind": "bool",
-        "empty": "否"
-       },
-       {
-        "label": "网站程序",
-        "path": "website.server",
-        "kind": "mono",
-        "hide_empty": true
-       },
-       {
-        "label": "网站配置",
-        "path": "website.config",
-        "kind": "mono",
-        "hide_empty": true
-       }
-      ]
-     },
-     "actions": [
-      {
-       "label": "接入现有网站",
+       "label": "与现有网站一起用",
        "args": [
         "mux",
         "setup"
@@ -1797,172 +1966,27 @@
          "kind": "text",
          "flag": "--binary",
          "placeholder": "留空自动查找"
-        },
-        {
-         "key": "build_caddy",
-         "label": "Caddy 缺少所需模块时在本机重新编译",
-         "kind": "switch",
-         "flag": "--build-caddy"
         }
        ],
-       "confirm": "会修改现有网站的配置并重载网站程序；失败时自动恢复原配置。"
+       "confirm": "会修改现有网站的配置并重载网站程序；失败时自动恢复原配置。Nginx 网站用它自带的 Stream 模块；Caddy 网站只有在 Caddy 已带 L4 模块时才行，官方版 Caddy 会直接提示不支持，不改动机器。"
       },
       {
-       "label": "解除接入",
+       "label": "停用",
+       "args": [
+        "mux",
+        "disable"
+       ],
+       "confirm": "停用端口复用，节点恢复使用各自的端口；已加入的节点列表保留。"
+      },
+      {
+       "label": "解除网站接入",
        "args": [
         "mux",
         "detach"
        ],
        "danger": true,
-       "confirm": "恢复接入前的网站配置，节点恢复使用各自的端口。"
-      }
-     ]
-    },
-    {
-     "title": "Reality 伪装站",
-     "note": "用您自己的域名建一个真实网站（内容是 OpenList 网盘），并让 VLESS Reality 节点在 443 上以它作为伪装目标。 本机网站都套了 Cloudflare 时用「网站在 Cloudflare 后」：网站不动，只按来源分流。",
-     "actions": [
-      {
-       "label": "查看",
-       "args": [
-        "reality",
-        "status"
-       ],
-       "show": true
-      },
-      {
-       "label": "一键建站",
-       "args": [
-        "reality",
-        "setup",
-        "{domain}",
-        "{server?}"
-       ],
-       "primary": true,
-       "fields": [
-        {
-         "key": "domain",
-         "label": "网站域名",
-         "kind": "text",
-         "required": true,
-         "placeholder": "www.example.com",
-         "note": "域名需已解析到这台服务器"
-        },
-        {
-         "key": "server",
-         "label": "网站程序",
-         "kind": "select",
-         "options": [
-          {
-           "value": "nginx",
-           "label": "Nginx"
-          },
-          {
-           "value": "caddy",
-           "label": "Caddy"
-          }
-         ],
-         "empty_label": "默认（Nginx）"
-        },
-        {
-         "key": "node",
-         "label": "使用的节点",
-         "kind": "select",
-         "source": {
-          "key": "node",
-          "label": "节点",
-          "cmd": [
-           "node",
-           "list",
-           "--json"
-          ],
-          "value": "id",
-          "text": "name",
-          "filter": {
-           "protocol": [
-            "vless"
-           ]
-          }
-         },
-         "flag": "--node",
-         "empty_label": "自动（使用 443 上的 VLESS 节点，没有则新建）"
-        }
-       ],
-       "confirm": "会安装 OpenList 和网站程序、准备证书，并占用 443 端口；失败时自动恢复。已启用 443 端口复用时需先停用。使用 Nginx 时需要已配置好证书申请。"
-      },
-      {
-       "label": "查看本机网站",
-       "args": [
-        "reality",
-        "scan"
-       ]
-      },
-      {
-       "label": "与本机网站共用 443",
-       "args": [
-        "reality",
-        "attach",
-        "{domain}"
-       ],
-       "fields": [
-        {
-         "key": "domain",
-         "label": "伪装域名",
-         "kind": "text",
-         "required": true,
-         "placeholder": "la.example.com",
-         "note": "直连本机（未套 Cloudflare）的网站域名，或新的子域名（灰云指向本机；配置了 Cloudflare DNS 凭据时自动添加，Nginx 机器的证书也由它签发）。先用「查看本机网站」确认"
-        },
-        {
-         "key": "node",
-         "label": "使用的节点",
-         "kind": "select",
-         "source": {
-          "key": "node",
-          "label": "节点",
-          "cmd": [
-           "node",
-           "list",
-           "--json"
-          ],
-          "value": "id",
-          "text": "name",
-          "filter": {
-           "protocol": [
-            "vless"
-           ]
-          }
-         },
-         "flag": "--node",
-         "empty_label": "自动（沿用同域名的 Reality 节点，没有则新建）"
-        },
-        {
-         "key": "redirect",
-         "label": "新子域名被探测时跳转到",
-         "kind": "text",
-         "flag": "--redirect",
-         "placeholder": "https://www.example.com",
-         "note": "只对新子域名有效；留空则返回 404"
-        }
-       ],
-       "confirm": "本机 Caddy 或 Nginx 网站继续占用 443，套不套 Cloudflare 都行：Cloudflare 来源照常进网站，其他来源进 Reality，未认证的连接交给本机网站程序新增的回落入口（直连网站照常打开，但 sing-box 不传访客 IP；套 Cloudflare 的网站在那里不出示真实证书）。会修改网站配置（带标记，可完整解除）、添加 nftables 重定向，UFW 开启时放行节点端口；失败时自动恢复。需要 Caddy 2.7 或 Nginx 1.19.4 以上；Nginx 用新子域名做伪装时需已配置 Cloudflare DNS 证书。"
-      },
-      {
-       "label": "接入新加的网站",
-       "args": [
-        "reality",
-        "resync"
-       ],
-       "confirm": "重新检查本机网站，把之后新加的直连网站接入 Reality 回落入口。"
-      },
-      {
-       "label": "解除",
-       "args": [
-        "reality",
-        "detach"
-       ],
-       "danger": true,
-       "confirm": "移除 Reality 网站入口并停用对应的节点，网站本身保留。"
+       "confirm": "恢复接入前的网站配置，节点恢复使用各自的端口。",
+       "fields": []
       }
      ]
     },

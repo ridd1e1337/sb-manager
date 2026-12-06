@@ -2,7 +2,7 @@
 
 `sb-manager` 是只使用 sing-box 内核的一键安装与多协议节点管理脚本（VLESS 也由 sing-box 运行），支持 systemd 和 OpenRC，并提供可选的新 VPS 基础初始化。安装后运行 `sb`，按面板提示添加节点、申请证书和导入客户端。
 
-当前版本：`0.1.0-alpha.137`
+当前版本：`0.1.0-alpha.138`
 
 ## 第一步：安装
 
@@ -156,9 +156,9 @@ sb mux auto all --port 443 --backend sing-box
 sb mux setup
 ```
 
-自动识别网站程序、备份配置、补齐所需模块并接入 SNI 分流。此后添加、删除、启停 TCP/TLS 节点会自动同步，分享链接使用公网 443，后端只监听本机。也可在“12. VPS 与网站运维 → 网站与 443 共用 → 多个节点按 SNI 共用 443 → 一键接入现有 Nginx/Caddy 网站”操作；恢复入口用 `sb mux detach`。UFW、SSH 和 Fail2ban 设置保持不变。支持范围和迁移边界见[网站一键接入](docs/OPERATIONAL_FEATURES.md#nginxcaddy-网站一键接入alpha54)。
+自动识别网站程序、备份配置并接入 SNI 分流（给自带证书的 TLS 节点用；Reality 节点不需要，见 `sb reality attach`）。此后添加、删除、启停 TCP/TLS 节点会自动同步，分享链接使用公网 443，后端只监听本机。也可在“12. VPS 与网站运维 → 网站与 443 共用 → 多个节点按 SNI 共用 443 → 一键接入现有 Nginx/Caddy 网站”操作；恢复入口用 `sb mux detach`。UFW、SSH 和 Fail2ban 设置保持不变。支持范围和迁移边界见[网站一键接入](docs/OPERATIONAL_FEATURES.md#nginxcaddy-网站一键接入alpha54)。
 
-Caddy 默认从官方构建接口下载带 L4 的程序，无需在 VPS 编译；Debian/Ubuntu 保留官方源，并使用 diversion/alternatives 管理定制程序。已有网站接入可运行 `sb caddy manage` 迁移到这一维护方式。菜单 15 提供版本查询、升级与回滚：
+Caddy 网站只有在现有 Caddy 已带 L4 模块时才能接入；官方版 Caddy 不再被替换（`sb mux setup` 直接提示），Reality 节点请用 `sb reality attach`。以前已换成带 L4 的 Caddy 可运行 `sb caddy manage` 继续维护。菜单 15 提供版本查询、升级与回滚：
 
 ```bash
 sb caddy status

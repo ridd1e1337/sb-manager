@@ -2,9 +2,6 @@
 # shellcheck shell=bash
 
 SBM_WEBSITE_MUX_DIR="${SBM_WEBSITE_MUX_DIR:-$SBM_VAR/website-mux}"
-SBM_WEBSITE_L4_COMMIT="${SBM_WEBSITE_L4_COMMIT:-96e1a6bf063c206c3bd09ca6dc4a0484a158d83f}"
-SBM_WEBSITE_XCADDY_VERSION="${SBM_WEBSITE_XCADDY_VERSION:-v0.4.7}"
-SBM_WEBSITE_GO_VERSION="${SBM_WEBSITE_GO_VERSION:-1.26.10}"
 
 website_mux_managed() {
   jq -e '.nginx_stream.website.managed == true' "${1:-$SBM_STATE}" >/dev/null
@@ -55,69 +52,16 @@ website_mux_sync_routes() {
   mv -f "$tmp" "$candidate"
 }
 
-website_mux_compile_caddy() {
-  local binary=$1 version output target go_bin arch metadata digest work plugin plugins module_ids module_id built_modules
-  local -a build_args=()
-  if "$binary" list-modules 2>/dev/null | grep -Fx caddy.listeners.layer4 >/dev/null; then printf '%s\n' "$binary"; return 0; fi
-  output=$("$binary" list-modules --packages --versions) || return 1
-  plugins=$(awk 'NF==3 && $3 ~ /\// && $3!="github.com/caddyserver/caddy/v2" {print $3 "@" $2}' <<<"$output" | sort -u) || return 1
-  module_ids=$(awk 'NF==3 && $3 ~ /\// {print $1}' <<<"$output") || return 1
-  while IFS= read -r plugin; do
-    [[ -n "$plugin" ]] || continue
-    [[ "$plugin" =~ ^[A-Za-z0-9_./-]+@v[0-9]+\.[0-9]+\.[0-9]+[-.+A-Za-z0-9]*$ ]] || { log_error '现有 Caddy 模块没有可复现的版本，无法自动重建。'; return 1; }
-    build_args+=(--with "$plugin")
-  done <<<"$plugins"
-  version=$("$binary" version | awk '{print $1}') || return 1
-  [[ "$version" =~ ^v2\.[0-9]+\.[0-9]+$ ]] || { log_error '无法识别 Caddy 2 正式版本，拒绝替换。'; return 1; }
-  version_ge "${version#v}" 2.11.7 || version=v2.11.8
-  digest=$(printf '%s' "$plugins" | sha256sum | cut -c1-12) || return 1
-  target="$SBM_PREFIX/lib/sb-manager-web/caddy-$version-${SBM_WEBSITE_L4_COMMIT:0:12}-$digest"
-  if [[ -x "$target" ]] && "$target" list-modules 2>/dev/null | grep -Fx caddy.listeners.layer4 >/dev/null; then printf '%s\n' "$target"; return $?; fi
-  core_check_free_space "$SBM_CACHE" 1800000000 || return 1
-  work=$(mktemp -d "$SBM_CACHE/caddy-build.XXXXXX") || return 1
-  chmod 0700 "$work"
-  go_bin=$(command -v go || true)
-  if [[ -z "$go_bin" ]] || ! version_ge "$("$go_bin" version | sed -n 's/.*go\([0-9][0-9.]*\).*/\1/p')" 1.21.0; then
-    arch=$(sb_arch) || return 1
-    [[ "$arch" != armv7 ]] || arch=armv6l
-    metadata=$(curl -fsSL --connect-timeout 10 --max-time 60 'https://go.dev/dl/?mode=json&include=all') || return 1
-    digest=$(jq -er --arg version "go$SBM_WEBSITE_GO_VERSION" --arg arch "$arch" '.[] | select(.version==$version) | .files[] | select(.os=="linux" and .arch==$arch and .kind=="archive") | .sha256' <<<"$metadata") || return 1
-    [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || return 1
-    download_file_with_retries "https://go.dev/dl/go${SBM_WEBSITE_GO_VERSION}.linux-${arch}.tar.gz" "$work/go.tar.gz" Go 3 || return 1
-    verify_asset_digest "$work/go.tar.gz" "sha256:$digest" || { log_error 'Go 下载摘要不匹配。'; return 1; }
-    tar -xzf "$work/go.tar.gz" -C "$work" || return 1
-    go_bin="$work/go/bin/go"
-  fi
-  log_info "编译 Caddy $version + L4，可能需要数分钟；日志：$work/build.log"
-  if ! (cd "$work" && GOTOOLCHAIN=auto GOSUMDB=sum.golang.org GOPROXY=https://proxy.golang.org \
-    GOPRIVATE='' GONOSUMDB='' GOMODCACHE="$work/go-mod" GOCACHE="$work/go-cache" GOPATH="$work/go-path" \
-    CGO_ENABLED=0 GOMAXPROCS=1 GOMEMLIMIT=256MiB GOFLAGS=-p=1 \
-    "$go_bin" run "github.com/caddyserver/xcaddy/cmd/xcaddy@$SBM_WEBSITE_XCADDY_VERSION" build "$version" \
-    --with "github.com/mholt/caddy-l4@$SBM_WEBSITE_L4_COMMIT" "${build_args[@]}" --output "$work/caddy" >"$work/build.log" 2>&1); then
-    log_error "Caddy 编译失败，原网站未切换；请查看 $work/build.log。"; return 1
-  fi
-  "$work/caddy" list-modules | grep -Fx caddy.listeners.layer4 >/dev/null || return 1
-  [[ $("$work/caddy" version | awk '{print $1}') == "$version" ]] || { log_error '编译后的 Caddy 版本与目标不一致。'; return 1; }
-  built_modules=$("$work/caddy" list-modules --packages --versions) || return 1
-  while IFS= read -r module_id; do
-    [[ -n "$module_id" ]] || continue
-    awk '{print $1}' <<<"$built_modules" | grep -Fx "$module_id" >/dev/null || { log_error "重建的 Caddy 缺少原有模块：$module_id"; return 1; }
-  done <<<"$module_ids"
-  install -d -m 0755 "$SBM_PREFIX/lib/sb-manager-web" || return 1
-  install -m 0755 "$work/caddy" "$target" || return 1
-  mkdir -p "$SBM_WEBSITE_MUX_DIR" || return 1
-  install -m 0600 "$work/build.log" "$SBM_WEBSITE_MUX_DIR/build.log" || return 1
-  rm -rf -- "$work" || return 1
-  printf '%s\n' "$target"
-}
-
 website_mux_build_caddy() {
   local binary=$1
   if "$binary" list-modules 2>/dev/null | grep -Fx caddy.listeners.layer4 >/dev/null; then
     printf '%s\n' "$binary"; return 0
   fi
-  if [[ ${SBM_CADDY_BUILD_LOCAL:-0} == 1 ]]; then website_mux_compile_caddy "$binary"
-  else caddy_download_candidate "$binary"; fi
+  # Replacing the host's official Caddy with a custom build is not done any
+  # more: the official build service could not produce one (HTTP 400), and the
+  # host should keep the Caddy its package manager maintains.
+  log_error 'Caddy 机器不支持让 TLS 节点与网站共用 443（需要替换成带 L4 插件的 Caddy）。Reality 节点请用「Reality 与本机网站共用 443」；其他 TLS 节点请使用独立端口。'
+  return 1
 }
 
 _website_mux_setup() {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.138
+
+- 面板功能页整理（`schemas/panel.json`）：「Reality 伪装站」改为「Reality 偷自己（用本机网站伪装）」，只放 Reality 相关按钮，
+  显示当前方式、伪装域名、节点和本机网站数；「一键建站」只在本机还没有网站时出现，有网站时主按钮是「与本机网站共用 443」。
+  「443 端口复用」与「与现有网站共用 443」合并为「TLS 节点共用 443（Reality 不需要）」。
+- 新增 `sb reality status --json`（mode / domain / node_id / server / local_sites / offer_setup），供面板判断显示哪些按钮。
+- `sb mux setup` 在 Caddy 机器上不再把现有 Caddy 换成带 L4 插件的版本（官方构建接口已无法提供，返回 400，且会替换官方 APT 版 Caddy），
+  改为直接提示：Reality 节点用 `sb reality attach`，其他 TLS 节点用独立端口。已带 L4 的 Caddy 照常接入；移除 `--build-caddy` 本机编译。
+
 ## 0.1.0-alpha.137
 
 - `sb reality attach` 支持 Nginx 网站（与 xray-manager 0.1.0-alpha.60 对齐）：nginx.conf 的 http 块加一行带标记的 include，
