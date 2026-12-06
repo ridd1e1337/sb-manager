@@ -8,7 +8,7 @@
 SBM_PUBLIC_IP_PENDING="${SBM_PUBLIC_IP_PENDING:-$SBM_VAR/public-ip.pending}"
 
 public_ip_managed_domains() {
-  jq -r '[.certificates[]?.domain, .openlist.sites[]?.domain, .reality_site.domain?, .reality_site.domains[]?]
+  jq -r '[.certificates[]?.domain, .openlist.sites[]?.domain, .reality_site.domain?, .reality_site.domains[]?, .reality_origin.domain?]
     | map(select(type=="string" and length>0)) | unique[]' "$SBM_STATE"
 }
 

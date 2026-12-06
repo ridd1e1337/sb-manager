@@ -83,7 +83,7 @@ health_node_runtime() {
 }
 
 health_collect_json() {
-  local enabled node id cert domain path days warn_days mode
+  local enabled node id cert domain path days warn_days mode severity code message
   {
     if [[ "$SBM_SKIP_INIT" != 1 ]]; then
       enabled=$(state_enabled_count)
@@ -102,6 +102,9 @@ health_collect_json() {
           health_issue error mux_not_listening mux 'TCP/SNI 复用公网端口未就绪。'
         fi
       fi
+      while IFS=$'\t' read -r severity code message; do
+        [[ -n "$code" ]] && health_issue "$severity" "$code" reality "$message"
+      done < <(reality_origin_problems)
       mode=$(jq -r '.tunnel.mode' "$SBM_STATE")
       if [[ "$mode" != none ]] && ! service_active "$SBM_TUNNEL_SERVICE"; then
         health_issue error tunnel_inactive cloudflared 'Cloudflare Tunnel 已配置但服务未运行。'

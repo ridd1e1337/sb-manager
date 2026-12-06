@@ -2,7 +2,7 @@
 
 `sb-manager` 是只使用 sing-box 内核的一键安装与多协议节点管理脚本（VLESS 也由 sing-box 运行），支持 systemd 和 OpenRC，并提供可选的新 VPS 基础初始化。安装后运行 `sb`，按面板提示添加节点、申请证书和导入客户端。
 
-当前版本：`0.1.0-alpha.134`
+当前版本：`0.1.0-alpha.135`
 
 ## 第一步：安装
 
@@ -200,6 +200,15 @@ Cloudflare 凭据；Caddy 可通过 HTTP80 申请证书，有 Cloudflare 凭据�
 仅在显式 VPS 初始化入口配置 UFW：新主机放行 22/TCP、80/TCP、443/TCP、443/UDP，
 保留实际 SSH 端口及已有规则。只允许这几个公网端口时，其他协议的高位端口需自行决定
 是否开放。`sb reality detach` 恢复网站直接使用 443，并停用该 Reality 节点。
+
+本机网站都套了 Cloudflare（源站只放行 Cloudflare）时，用
+`sb reality setup 伪装域名 --cloudflare-origin [--redirect https://主站]`，面板里是「网站在 Cloudflare 后」：
+网站继续占用 443 不动；nftables 把来自 Cloudflare 以外地址的 443 重定向到 Reality 节点（节点监听高位端口，
+分享链接写 443），直连节点端口一律丢弃。未认证的连接交给只在本机监听、只认伪装域名的独立 Caddy，
+探测者看不到网站证书；证书由它经 TLS-ALPN 自动申请续期。伪装域名需是灰云并指向本机（配置了 Cloudflare DNS
+凭据时自动添加，解除时删除）。UFW 开启时自动放行节点端口——以后整理防火墙请保留这条，否则节点不通；
+`sb reality status` 和健康检查会逐项检查重定向规则、防火墙放行、伪装站和证书。Cloudflare 地址段每天随维护任务更新。
+`sb reality detach` 全部撤掉，网站不受影响。
 
 小 VPS 默认推荐 Nginx。程序不会长期保留自动备份或旧版核心；下载包及时删除，
 安装前检查实际可用空间。官方 OpenList v4.2.10 程序约 162 MiB，没有官方 lite 包；

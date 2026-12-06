@@ -1820,7 +1820,7 @@
     },
     {
      "title": "Reality 伪装站",
-     "note": "用您自己的域名建一个真实网站（内容是 OpenList 网盘），并让 VLESS Reality 节点在 443 上以它作为伪装目标。",
+     "note": "用您自己的域名建一个真实网站（内容是 OpenList 网盘），并让 VLESS Reality 节点在 443 上以它作为伪装目标。 本机网站都套了 Cloudflare 时用「网站在 Cloudflare 后」：网站不动，只按来源分流。",
      "actions": [
       {
        "label": "查看",
@@ -1889,6 +1889,57 @@
         }
        ],
        "confirm": "会安装 OpenList 和网站程序、准备证书，并占用 443 端口；失败时自动恢复。已启用 443 端口复用时需先停用。使用 Nginx 时需要已配置好证书申请。"
+      },
+      {
+       "label": "网站在 Cloudflare 后",
+       "args": [
+        "reality",
+        "setup",
+        "{domain}",
+        "--cloudflare-origin"
+       ],
+       "fields": [
+        {
+         "key": "domain",
+         "label": "伪装域名",
+         "kind": "text",
+         "required": true,
+         "placeholder": "la.example.com",
+         "note": "新的子域名，灰云（仅 DNS）指向本机；配置了 Cloudflare DNS 凭据时自动添加"
+        },
+        {
+         "key": "node",
+         "label": "使用的节点",
+         "kind": "select",
+         "source": {
+          "key": "node",
+          "label": "节点",
+          "cmd": [
+           "node",
+           "list",
+           "--json"
+          ],
+          "value": "id",
+          "text": "name",
+          "filter": {
+           "protocol": [
+            "vless"
+           ]
+          }
+         },
+         "flag": "--node",
+         "empty_label": "自动（沿用同域名的 Reality 节点，没有则新建）"
+        },
+        {
+         "key": "redirect",
+         "label": "探测时跳转到",
+         "kind": "text",
+         "flag": "--redirect",
+         "placeholder": "https://www.example.com",
+         "note": "留空则伪装站返回 404"
+        }
+       ],
+       "confirm": "适用于本机网站都套了 Cloudflare 的情况：网站继续占用 443，非 Cloudflare 来源的 443 进 Reality 节点。会添加 nftables 重定向、单独的本机伪装站（Caddy），UFW 开启时放行节点端口；失败时自动恢复。"
       },
       {
        "label": "解除",

@@ -628,6 +628,7 @@ state_validate() {
   _state_validate_spawn telegram_bot_validate_state 'Telegram 机器人状态无效。'
   _state_validate_spawn state_validate_schema "状态文件结构无效或字段不符合 schema v2：$f"
   _state_validate_spawn reality_site_validate_state ''
+  _state_validate_spawn reality_origin_validate_state ''
   for __sv_i in "${!__sv_pids[@]}"; do
     if wait "${__sv_pids[$__sv_i]}"; then __sv_rc[$__sv_i]=0; else __sv_rc[$__sv_i]=1; fi
   done

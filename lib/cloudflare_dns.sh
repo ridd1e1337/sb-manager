@@ -159,7 +159,7 @@ cloudflare_dns_owned_records() {
     zone=$(cloudflare_dns_zone "$domain" 2>/dev/null) || continue
     cloudflare_dns_records "$zone" "$domain" 2>/dev/null | jq -r --arg zone "$zone" --arg mark "sb-manager:" '
       .[] | select((.type=="A" or .type=="AAAA") and ((.comment // "")|startswith($mark))) | [$zone,.id,.name,.type,.content] | @tsv' || true
-  done < <(jq -r '[.certificates[]?.domain, .openlist.sites[]?.domain, .reality_site.domain?, .reality_site.domains[]?, (.nodes[]?|.domain?)]
+  done < <(jq -r '[.certificates[]?.domain, .openlist.sites[]?.domain, .reality_site.domain?, .reality_site.domains[]?, .reality_origin.domain?, (.nodes[]?|.domain?)]
     | map(select(type=="string" and length>0)) | unique[]' "$SBM_STATE")
 }
 
