@@ -2,12 +2,16 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.139
+
+- `sb reality status --json` 改为看 443 上是否有 Caddy/Nginx 来决定是否提供「一键建站」（只读 `ss` 和状态，更快）；0.1.0-alpha.138 的 sb 缺少本机网站检测函数，会在已有网站的机器上误报可以一键建站。
+
 ## 0.1.0-alpha.138
 
 - 面板功能页整理（`schemas/panel.json`）：「Reality 伪装站」改为「Reality 偷自己（用本机网站伪装）」，只放 Reality 相关按钮，
-  显示当前方式、伪装域名、节点和本机网站数；「一键建站」只在本机还没有网站时出现，有网站时主按钮是「与本机网站共用 443」。
+  显示当前方式、伪装域名、节点和占用 443 的网站程序；「一键建站」只在本机还没有网站时出现，有网站时主按钮是「与本机网站共用 443」。
   「443 端口复用」与「与现有网站共用 443」合并为「TLS 节点共用 443（Reality 不需要）」。
-- 新增 `sb reality status --json`（mode / domain / node_id / server / local_sites / offer_setup），供面板判断显示哪些按钮。
+- 新增 `sb reality status --json`（mode / domain / node_id / server / web_server / offer_setup；web_server 是占用 443 的 Caddy 或 Nginx），供面板判断显示哪些按钮。
 - `sb mux setup` 在 Caddy 机器上不再把现有 Caddy 换成带 L4 插件的版本（官方构建接口已无法提供，返回 400，且会替换官方 APT 版 Caddy），
   改为直接提示：Reality 节点用 `sb reality attach`，其他 TLS 节点用独立端口。已带 L4 的 Caddy 照常接入；移除 `--build-caddy` 本机编译。
 
