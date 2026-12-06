@@ -1536,15 +1536,26 @@
        "fields": [
         {
          "key": "domain",
-         "label": "伪装域名",
-         "kind": "text",
+         "label": "伪装网站",
+         "kind": "select",
          "required": true,
-         "placeholder": "la.example.com",
-         "note": "直连本机（未套 Cloudflare）的网站域名，或新的子域名（灰云指向本机；配置了 Cloudflare DNS 凭据时自动添加，Nginx 机器的证书也由它签发）。先用「查看本机网站」确认"
+         "source": {
+          "key": "domain",
+          "label": "伪装网站",
+          "cmd": [
+           "reality",
+           "scan",
+           "--json"
+          ],
+          "value": "value",
+          "text": "label",
+          "empty": "没有可用的伪装网站：本机网站都套了 Cloudflare 时，需要先在面板「设置」里配置 Cloudflare DNS，脚本才能自动新建子域名。"
+         },
+         "note": "选本机直连（没套 Cloudflare）的网站，或让脚本新建一个子域名；套了 Cloudflare 的网站不能当伪装网站"
         },
         {
          "key": "node",
-         "label": "使用的节点",
+         "label": "使用哪个节点",
          "kind": "select",
          "source": {
           "key": "node",
@@ -1563,23 +1574,24 @@
           }
          },
          "flag": "--node",
-         "empty_label": "自动（沿用同域名的 Reality 节点，没有则新建）"
+         "empty_label": "自动（推荐：沿用之前的 Reality 节点，没有就新建）"
         },
         {
          "key": "redirect",
-         "label": "新子域名被探测时跳转到",
+         "label": "有人直接打开新子域名时跳转到",
          "kind": "text",
          "flag": "--redirect",
-         "placeholder": "https://www.example.com",
-         "note": "只对新子域名有效；留空则返回 404"
+         "placeholder": "可不填，例如 https://www.example.com",
+         "note": "只对「新建子域名」有效；不填就显示 404"
         }
        ],
-       "confirm": "本机 Caddy 或 Nginx 网站继续占用 443，套不套 Cloudflare 都行：Cloudflare 来源照常进网站，其他来源进 Reality，未认证的连接交给本机网站程序新增的回落入口（直连网站照常打开，但 sing-box 不传访客 IP；套 Cloudflare 的网站在那里不出示真实证书）。会修改网站配置（带标记，可完整解除）、添加 nftables 重定向，UFW 开启时放行节点端口；失败时自动恢复。需要 Caddy 2.7 或 Nginx 1.19.4 以上；Nginx 用新子域名做伪装时需已配置 Cloudflare DNS 证书。",
+       "confirm": "会给网站程序加几行带标记的配置，并添加 443 转发规则；网站不中断，出错自动恢复，点「解除」可以完整还原。",
        "primary": true,
        "when": {
         "path": "offer_setup",
         "eq": false
-       }
+       },
+       "note": "开启后，网站照常访问，Reality 节点也走 443 端口。别人探测这台服务器时，只能看到下面选的「伪装网站」，看不出这里有节点。一般只要选好伪装网站，其他保持默认，点确定即可。"
       },
       {
        "label": "查看本机网站",

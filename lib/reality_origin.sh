@@ -392,8 +392,10 @@ reality_origin_refresh_deny() {
 
 reality_origin_scan_cli() {
   require_root
-  local server config context ranges work='' scan
-  server=$(reality_origin_web_server) || { echo 'TCP/443 上没有 Caddy 或 Nginx 网站。'; return 0; }
+  local json=${1:-} server config context ranges work='' scan
+  server=$(reality_origin_web_server) || {
+    if [[ "$json" == --json ]]; then printf '[]\n'; else echo 'TCP/443 上没有 Caddy 或 Nginx 网站。'; fi; return 0;
+  }
   context=$(openlist_proxy_context "$server") || return 1
   config=$(sed -n 2p <<<"$context")
   ranges="$SBM_REALITY_ORIGIN_DIR/ranges"
@@ -404,11 +406,48 @@ reality_origin_scan_cli() {
   fi
   scan=$(reality_origin_scan_sites "$config" "$ranges" "$server") || { [[ -z "$work" ]] || rm -rf "$work"; return 1; }
   [[ -z "$work" ]] || rm -rf "$work"
+  if [[ "$json" == --json ]]; then reality_origin_choices "$scan"; return; fi
   jq -r '.[].names[] | [.name, .kind] | @tsv' <<<"$scan" | while IFS=$'\t' read -r name kind; do
     printf '%-40s %s\n' "$name" "$(reality_origin_kind_label "$kind")"
   done
   printf '\n直连本机的网站与 Reality 共用 443 后照常访问；套 Cloudflare 的网站不受影响。\n'
   printf '伪装域名可用一个直连本机的网站，或一个新的灰云子域名。\n'
+}
+
+# The camouflage choices offered in the panel's attach form, best first:
+# websites that reach this host directly, then a new grey subdomain under each
+# Cloudflare zone the DNS token can edit (its record and certificate are
+# created by attach). [{value, label}]
+SBM_REALITY_ORIGIN_SUBDOMAIN="${SBM_REALITY_ORIGIN_SUBDOMAIN:-static}"
+reality_origin_choices() {
+  local scan=$1 names name zone zones='' candidate response
+  local -a out=()
+  names=$(jq -r '[.[].names[].name] | unique | .[]' <<<"$scan") || return 1
+  while IFS=$'\t' read -r name; do
+    [[ -n "$name" ]] && out+=("$(jq -cn --arg n "$name" '{value:$n,label:($n+"（本机直连的网站，推荐）")}')")
+  done < <(jq -r '[.[].names[] | select(.kind=="local") | .name] | unique | .[]' <<<"$scan")
+  if [[ -s "$SBM_CF_DNS_ENV" ]] && cert_load_cloudflare_env && [[ -n ${CF_Token:-} ]]; then
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      zone=''
+      while read -r candidate; do [[ -n "$candidate" && ( "$name" == "$candidate" || "$name" == *".$candidate" ) ]] && zone=$candidate && break; done <<<"$zones"
+      [[ -z "$zone" ]] || continue
+      candidate=$name
+      while [[ "$candidate" == *.* ]]; do
+        response=$(cloudflare_dns_api GET "zones?name=$candidate&status=active&per_page=5" 2>/dev/null) || break
+        if jq -e --arg n "$candidate" 'any(.result[]; .name==$n)' <<<"$response" >/dev/null; then zone=$candidate; break; fi
+        candidate=${candidate#*.}
+      done
+      [[ -z "$zone" ]] || zones+="$zone"$'\n'
+    done <<<"$names"
+    while IFS= read -r zone; do
+      [[ -n "$zone" ]] || continue
+      candidate="$SBM_REALITY_ORIGIN_SUBDOMAIN.$zone"
+      grep -Fxq "$candidate" <<<"$names" && continue
+      out+=("$(jq -cn --arg n "$candidate" '{value:$n,label:($n+"（新建子域名，自动添加解析和证书）")}')")
+    done <<<"$zones"
+  fi
+  if ((${#out[@]})); then printf '%s\n' "${out[@]}" | jq -cs .; else printf '[]\n'; fi
 }
 
 # ---------------------------------------------------------------------------

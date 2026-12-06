@@ -200,7 +200,7 @@ sb_help_full() {
 
   sb core check|update [VERSION]|schema [文件]|capabilities [--json]|policy <manual|notify|patch|stable>|channel <stable|preview>|auto
   sb openlist status|install|update|setup DOMAIN [caddy|nginx]|detach DOMAIN
-  sb reality status [--json]|setup DOMAIN [nginx|caddy] [--node ID] [--init-vps]|detach
+  sb reality status [--json]|scan [--json]|setup DOMAIN [nginx|caddy] [--node ID] [--init-vps]|detach
   sb reality attach DOMAIN [--node ID] [--redirect URL]
                                    与本机 Caddy/Nginx 网站共用 443（套不套 Cloudflare 都行，网站照常）
   sb reality scan|resync           查看本机网站是否套 Cloudflare | 接入之后新加的网站

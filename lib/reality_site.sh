@@ -342,7 +342,7 @@ reality_site_cli() {
       if reality_origin_enabled; then reality_origin_status; else reality_site_status; fi;;
     detach) (($# == 0)) || usage_die '用法：sb reality detach'
       if reality_origin_enabled; then reality_origin_detach; else reality_site_detach; fi;;
-    scan) (($# == 0)) || usage_die '用法：sb reality scan'; reality_origin_scan_cli;;
+    scan) (($# == 0)) || [[ $# == 1 && $1 == --json ]] || usage_die '用法：sb reality scan [--json]'; reality_origin_scan_cli "$@";;
     resync) (($# == 0)) || usage_die '用法：sb reality resync'; reality_origin_resync;;
     attach)
       (($# >= 1)) || usage_die '用法：sb reality attach DOMAIN [--node ID] [--redirect URL]'
