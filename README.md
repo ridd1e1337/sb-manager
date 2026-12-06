@@ -2,7 +2,7 @@
 
 `sb-manager` 是只使用 sing-box 内核的一键安装与多协议节点管理脚本（VLESS 也由 sing-box 运行），支持 systemd 和 OpenRC，并提供可选的新 VPS 基础初始化。安装后运行 `sb`，按面板提示添加节点、申请证书和导入客户端。
 
-当前版本：`0.1.0-alpha.135`
+当前版本：`0.1.0-alpha.136`
 
 ## 第一步：安装
 
@@ -201,14 +201,17 @@ Cloudflare 凭据；Caddy 可通过 HTTP80 申请证书，有 Cloudflare 凭据�
 保留实际 SSH 端口及已有规则。只允许这几个公网端口时，其他协议的高位端口需自行决定
 是否开放。`sb reality detach` 恢复网站直接使用 443，并停用该 Reality 节点。
 
-本机网站都套了 Cloudflare（源站只放行 Cloudflare）时，用
-`sb reality setup 伪装域名 --cloudflare-origin [--redirect https://主站]`，面板里是「网站在 Cloudflare 后」：
-网站继续占用 443 不动；nftables 把来自 Cloudflare 以外地址的 443 重定向到 Reality 节点（节点监听高位端口，
-分享链接写 443），直连节点端口一律丢弃。未认证的连接交给只在本机监听、只认伪装域名的独立 Caddy，
-探测者看不到网站证书；证书由它经 TLS-ALPN 自动申请续期。伪装域名需是灰云并指向本机（配置了 Cloudflare DNS
-凭据时自动添加，解除时删除）。UFW 开启时自动放行节点端口——以后整理防火墙请保留这条，否则节点不通；
-`sb reality status` 和健康检查会逐项检查重定向规则、防火墙放行、伪装站和证书。Cloudflare 地址段每天随维护任务更新。
-`sb reality detach` 全部撤掉，网站不受影响。
+本机已有 Caddy 网站时，用 `sb reality attach 伪装域名 [--node ID] [--redirect https://主站]` 与网站共用 443
+（面板「Reality 伪装站 → 与本机网站共用 443」），先用 `sb reality scan` 看每个网站是否套了 Cloudflare。网站继续由原来的
+Caddy 占用 443，不另装网站程序；同一台机器上套不套 Cloudflare 的网站可以混用。nftables 把来自 Cloudflare 以外地址的 443
+重定向到 Reality 节点（节点监听高位端口，分享链接写 443），直连节点端口一律丢弃；Cloudflare 来源照常进网站。未认证的连接
+交给 Caddy 新增的回落入口（只接受本机连接）：直连本机的网站在这里照常打开，套 Cloudflare 或指向别处的网站只给占位证书，
+探测者无法把它们和本机联系起来。sing-box 不能向握手目标发送 PROXY 协议，经节点回落的访客在网站日志里显示为 127.0.0.1
+（xm 会传真实 IP）。伪装域名可以是直连本机的网站，也可以是新的灰云子域名（由 Caddy 申请证书；配置了 Cloudflare DNS
+凭据时自动添加记录，解除时删除）。Caddyfile 的修改都带标记、有记录，`sb reality detach` 原样撤掉。之后新加网站：
+套 Cloudflare 的每日维护自动处理，直连的由健康检查提示，运行 `sb reality resync` 接入。UFW 开启时自动放行节点端口——
+以后整理防火墙请保留这条；`sb reality status` 和健康检查会逐项检查重定向规则、防火墙放行、Caddy 与伪装域名证书。
+需要 Caddy 2.7 以上；Nginx 网站随后支持。旧的 `setup 域名 --cloudflare-origin` 等同于 `attach`。
 
 小 VPS 默认推荐 Nginx。程序不会长期保留自动备份或旧版核心；下载包及时删除，
 安装前检查实际可用空间。官方 OpenList v4.2.10 程序约 162 MiB，没有官方 lite 包；

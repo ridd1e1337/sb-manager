@@ -5,7 +5,7 @@ Simplified example:
 ```json
 {
   "schema_version": 2,
-  "manager_version": "0.1.0-alpha.135",
+  "manager_version": "0.1.0-alpha.136",
   "settings": {
     "log_level": "info",
     "default_server_address": "edge.example.com",
@@ -317,14 +317,20 @@ a historical backup and is removed on detach. Ordinary node changes and backup
 restores cannot silently remove the entry. Detach restores public website TLS
 and disables the associated VLESS node while retaining credentials.
 
-`reality_origin` is the alternative for hosts whose websites all sit behind Cloudflare
-(`node_id`, `domain`, `handshake_port`, `http_port`, `interfaces`, `redirect`, `ufw`).
+`reality_origin` shares TCP/443 with websites the host already serves (`node_id`, `domain`,
+`handshake_port`, `interfaces`, `redirect`, `ufw`; mode `attach` adds `server` "caddy", `config`
+(the Caddyfile), `camouflage` "new"|"site" and `direct`, the site names attached to the fallback).
 The websites keep TCP/443; nftables table `sb_reality_origin` redirects TCP/443 arriving on
-`interfaces` from non-Cloudflare addresses to the node's port and drops direct connections
-to it. The node keeps its own `port`, has `public_port` 443 and handshakes with the loopback
-Caddy (`sb-reality-caddy`, `etc/reality-origin/Caddyfile`, data under
-`var/reality-origin/caddy`) on `handshake_port`. The table is rendered from the cached
+`interfaces` from non-Cloudflare addresses to the node's port and drops direct connections to it
+and to `handshake_port`. The node keeps its own `port`, has `public_port` 443, `reality_xver` 0
+(sing-box sends no PROXY header) and handshakes with the host's Caddy on `handshake_port`: a
+loopback-only listener added to the Caddyfile between `# sb-manager reality-origin begin/end`
+markers, plus `sb-reality/sites.caddy` next to the Caddyfile (camouflage site and
+placeholder-certificate blocks) and `:handshake_port` addresses appended to the `direct` site
+blocks. The edits are journaled in `var/reality-origin/journal` (`edits.json`, backups);
+`scan.json` is the last site scan. The table is rendered from the cached
 `var/reality-origin/ranges/ipv{4,6}.txt` into `etc/reality-origin/redirect.nft`, which
-`sb-reality-redirect` loads with `nft -f` at boot; maintenance refreshes the ranges daily.
-`ufw:true` means UFW was active and must allow the node port. It excludes `reality_site`
-and `nginx_stream`.
+`sb-reality-redirect` loads with `nft -f` at boot; maintenance refreshes ranges and scan daily.
+`ufw:true` means UFW was active and must allow the node port. Without `mode` (alpha.135) a
+separate loopback Caddy `sb-reality-caddy` with `http_port` served the camouflage domain; it can
+still be detached. It excludes `reality_site` and `nginx_stream`.

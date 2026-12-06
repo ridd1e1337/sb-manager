@@ -1891,12 +1891,18 @@
        "confirm": "会安装 OpenList 和网站程序、准备证书，并占用 443 端口；失败时自动恢复。已启用 443 端口复用时需先停用。使用 Nginx 时需要已配置好证书申请。"
       },
       {
-       "label": "网站在 Cloudflare 后",
+       "label": "查看本机网站",
        "args": [
         "reality",
-        "setup",
-        "{domain}",
-        "--cloudflare-origin"
+        "scan"
+       ]
+      },
+      {
+       "label": "与本机网站共用 443",
+       "args": [
+        "reality",
+        "attach",
+        "{domain}"
        ],
        "fields": [
         {
@@ -1905,7 +1911,7 @@
          "kind": "text",
          "required": true,
          "placeholder": "la.example.com",
-         "note": "新的子域名，灰云（仅 DNS）指向本机；配置了 Cloudflare DNS 凭据时自动添加"
+         "note": "直连本机（未套 Cloudflare）的网站域名，或新的子域名（灰云指向本机；配置了 Cloudflare DNS 凭据时自动添加）。先用「查看本机网站」确认"
         },
         {
          "key": "node",
@@ -1932,14 +1938,22 @@
         },
         {
          "key": "redirect",
-         "label": "探测时跳转到",
+         "label": "新子域名被探测时跳转到",
          "kind": "text",
          "flag": "--redirect",
          "placeholder": "https://www.example.com",
-         "note": "留空则伪装站返回 404"
+         "note": "只对新子域名有效；留空则返回 404"
         }
        ],
-       "confirm": "适用于本机网站都套了 Cloudflare 的情况：网站继续占用 443，非 Cloudflare 来源的 443 进 Reality 节点。会添加 nftables 重定向、单独的本机伪装站（Caddy），UFW 开启时放行节点端口；失败时自动恢复。"
+       "confirm": "本机 Caddy 网站继续占用 443，套不套 Cloudflare 都行：Cloudflare 来源照常进网站，其他来源进 Reality，未认证的连接交给本机 Caddy 新增的回落入口（直连网站照常打开，但 sing-box 不传访客 IP；套 Cloudflare 的网站只给占位证书）。会修改 Caddyfile（带标记，可完整解除）、添加 nftables 重定向，UFW 开启时放行节点端口；失败时自动恢复。需要 Caddy 2.7 以上。"
+      },
+      {
+       "label": "接入新加的网站",
+       "args": [
+        "reality",
+        "resync"
+       ],
+       "confirm": "重新检查本机 Caddy 网站，把之后新加的直连网站接入 Reality 回落入口。"
       },
       {
        "label": "解除",

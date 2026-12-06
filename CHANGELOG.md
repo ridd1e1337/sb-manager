@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.136
+
+- Reality 与网站共用 443 改为直接用本机已有的 Caddy（与 xray-manager 0.1.0-alpha.58 对齐），不再另起伪装站 Caddy，也不再安装 Caddy：
+  `sb reality attach 伪装域名 [--node ID] [--redirect URL]`（面板「Reality 伪装站 → 与本机网站共用 443」，菜单 `reality → 4`）。
+  同一台机器上套 Cloudflare 和不套的网站可以混用：Cloudflare 来源的 443 照常进网站，其他来源进 Reality；未认证连接交给
+  Caddy 新增的本机回落入口，直连本机的网站在那里照常打开（sing-box 不传 PROXY 协议，这部分访客在网站日志里是 127.0.0.1），
+  套 Cloudflare 或指向别处的网站只给占位证书。伪装域名可用直连本机的网站，或新的灰云子域名（Caddy 申请证书）。
+  Caddyfile 的修改带标记并记录，`sb reality detach` 原样撤掉；修改后先 `caddy validate`、失败整体回滚。
+- 新增 `sb reality scan`（列出本机网站及是否套 Cloudflare）和 `sb reality resync`（接入之后新加的直连网站）；
+  每日维护自动给新加的 Cloudflare 网站补上占位证书，健康检查提示未接入的直连网站。需要 Caddy 2.7 以上；Nginx 随后支持。
+- `sb reality setup 域名 --cloudflare-origin` 现在等同于 `attach`；alpha.135 方式的入口仍可查看和解除，健康检查提示改用新方式。
+
 ## 0.1.0-alpha.135
 
 - Reality 新增「网站在 Cloudflare 后」方式（与 xray-manager 0.1.0-alpha.57 对齐）：

@@ -179,7 +179,7 @@ _reality_site_setup() (
     log_error '已有 Reality 网站入口；请先查看 sb reality status 或使用 sb reality detach。'; return 1
   fi
   if nginx_stream_state_enabled "$SBM_STATE"; then log_error '请先解除已有 TCP/SNI 分流，再接入 Reality 网站。'; return 1; fi
-  if reality_origin_enabled; then log_error '已启用 Reality（网站在 Cloudflare 后），请先 sb reality detach。'; return 1; fi
+  if reality_origin_enabled; then log_error '已启用 Reality 与本机网站共用 443，请先 sb reality detach。'; return 1; fi
   [[ ! -e "$SBM_REALITY_SITE_DIR/current" ]] || { log_error '存在未完成的 Reality 网站恢复记录，请先处理该记录。'; return 1; }
   dependency_require_feature probe || return 1
   id=$(reality_site_choose_node "$requested") || return 1
@@ -324,8 +324,21 @@ reality_site_cli() {
       if reality_origin_enabled; then reality_origin_status; else reality_site_status; fi;;
     detach) (($# == 0)) || usage_die '用法：sb reality detach'
       if reality_origin_enabled; then reality_origin_detach; else reality_site_detach; fi;;
+    scan) (($# == 0)) || usage_die '用法：sb reality scan'; reality_origin_scan_cli;;
+    resync) (($# == 0)) || usage_die '用法：sb reality resync'; reality_origin_resync;;
+    attach)
+      (($# >= 1)) || usage_die '用法：sb reality attach DOMAIN [--node ID] [--redirect URL]'
+      domain=$1; shift
+      while (($#)); do
+        case "$1" in
+          --node) id=${2:?缺少节点ID}; shift 2;;
+          --redirect) redirect=${2:?缺少跳转网址}; shift 2;;
+          *) usage_die "未知参数：$1";;
+        esac
+      done
+      reality_origin_setup "$domain" "$id" "$redirect";;
     setup)
-      (($# >= 1)) || usage_die '用法：sb reality setup DOMAIN [nginx|caddy] [--node ID] [--init-vps] | DOMAIN --cloudflare-origin [--node ID] [--redirect URL]'
+      (($# >= 1)) || usage_die '用法：sb reality setup DOMAIN [nginx|caddy] [--node ID] [--init-vps]（本机已有网站时用 sb reality attach）'
       domain=$1; shift
       if [[ ${1:-} == nginx || ${1:-} == caddy ]]; then server=$1; shift; fi
       while (($#)); do
@@ -341,9 +354,9 @@ reality_site_cli() {
         [[ "$security" != true ]] || usage_die '--cloudflare-origin 不能与 --init-vps 同用。'
         reality_origin_setup "$domain" "$id" "$redirect"
       else
-        [[ -z "$redirect" ]] || usage_die '--redirect 只用于 --cloudflare-origin。'
+        [[ -z "$redirect" ]] || usage_die '--redirect 只用于 sb reality attach。'
         reality_site_setup "$domain" "$server" "$id" "$security"
       fi;;
-    *) usage_die '用法：sb reality status|setup DOMAIN [nginx|caddy] [--node ID] [--init-vps]|setup DOMAIN --cloudflare-origin [--node ID] [--redirect URL]|detach';;
+    *) usage_die '用法：sb reality status|setup DOMAIN [nginx|caddy] [--node ID] [--init-vps]|attach DOMAIN [--node ID] [--redirect URL]|scan|resync|detach';;
   esac
 }
