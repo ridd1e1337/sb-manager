@@ -1153,7 +1153,7 @@ ui_openlist_menu() {
 ui_reality_menu() {
   local choice domain server_choice server target
   if reality_origin_enabled; then reality_origin_status; else reality_site_status; fi
-  printf '\n1. 一键建站与基础防护\n2. 接入网站与 Reality\n3. 恢复网站直接使用 443\n4. 与本机已有 Caddy 网站共用 443（网站不动）\n0. 返回\n'
+  printf '\n1. 一键建站与基础防护\n2. 接入网站与 Reality\n3. 恢复网站直接使用 443\n4. 与本机已有 Caddy/Nginx 网站共用 443（网站不动）\n0. 返回\n'
   ui_menu_choice choice '选择 Reality 操作' 4
   case "$choice" in
     4)
@@ -1170,7 +1170,7 @@ ui_reality_menu() {
         printf '安装并启用 UFW、Fail2ban，放行 SSH、80、443，保留已有规则。\n'
         reality_site_setup "$domain" "$server" '' true
       else reality_site_setup "$domain" "$server" '' false; fi;;
-    3) if reality_origin_enabled; then confirm '移除 443 重定向和 Caddy 回落入口，并停用对应 Reality 节点？' N && reality_origin_detach; return; fi
+    3) if reality_origin_enabled; then confirm '移除 443 重定向和网站回落入口，并停用对应 Reality 节点？' N && reality_origin_detach; return; fi
       confirm '恢复网站直接使用 443，并停用对应 Reality 节点？' N && reality_site_detach;;
   esac
 }

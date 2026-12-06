@@ -43,7 +43,7 @@ reality_origin_validate_state() {
       ($r.enabled==true and ($r.domain|type=="string" and length>0) and ($r.node_id|type=="string" and length>0) and
        ($r.handshake_port|port) and
        (if $attach then
-          ($r.server=="caddy" and ($r.config|type=="string" and startswith("/")) and
+          (($r.server=="caddy" or $r.server=="nginx") and ($r.config|type=="string" and startswith("/")) and
            ($r.camouflage=="new" or $r.camouflage=="site") and
            ($r.direct|type=="array" and all(.[]; type=="string")))
         else ($r.http_port|port) end) and
@@ -253,8 +253,11 @@ reality_origin_cert_file() {
 # A valid certificate for DOMAIN answered on 127.0.0.1:PORT.
 reality_origin_tls_ready() {
   local domain=$1 port=$2 tries=${3:-90} attempt code
+  local -a extra=()
+  # The fallback listener expects a PROXY header when one is sent (xm; Nginx then requires it).
+  [[ ${4:-} != proxy ]] || extra=(--haproxy-protocol)
   for ((attempt=0; attempt<tries; attempt++)); do
-    code=$(curl --disable --noproxy '*' --resolve "$domain:$port:127.0.0.1" --tlsv1.3 \
+    code=$(curl --disable --noproxy '*' "${extra[@]}" --resolve "$domain:$port:127.0.0.1" --tlsv1.3 \
       -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 4 "https://$domain:$port/" 2>/dev/null || true)
     [[ "$code" =~ ^[1-5][0-9][0-9]$ ]] && return 0
     sleep 2
@@ -297,6 +300,9 @@ reality_origin_web_server() {
 }
 
 reality_origin_caddy_binary() { command -v caddy 2>/dev/null; }
+reality_origin_fallback_proxy() { (( SBM_REALITY_ORIGIN_XVER == 0 )) || echo proxy; }
+reality_origin_server() { jq -r '.reality_origin.server // "caddy"' "${1:-$SBM_STATE}"; }
+reality_origin_binary() { command -v "$1" 2>/dev/null || { log_error "找不到 $1 命令。"; return 1; }; }
 
 reality_origin_own_addresses() {
   { ip -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}'
@@ -306,8 +312,8 @@ reality_origin_own_addresses() {
 # JSON list of {file, names:[{name, kind}]}; kind is cloudflare, local
 # (resolves to this server), elsewhere or unresolved.
 reality_origin_scan_sites() {
-  local config=$1 ranges=$2
-  reality_origin_py scan caddy "$config" "$(reality_origin_own_addresses)" "$ranges/ipv4.txt" "$ranges/ipv6.txt"
+  local config=$1 ranges=$2 server=${3:-caddy}
+  reality_origin_py scan "$server" "$config" "$(reality_origin_own_addresses)" "$ranges/ipv4.txt" "$ranges/ipv6.txt"
 }
 
 # Sites resolving here keep working through the fallback; every other name
@@ -328,8 +334,34 @@ reality_origin_placeholder() {
   chmod 0644 "$dir/placeholder.key" "$dir/placeholder.crt"
 }
 
-reality_origin_caddy_reload() {
-  openlist_web_reload caddy || { log_error "Caddy 重新加载失败：$(service_logs caddy.service 30 2>/dev/null | grep -iE 'error' | tail -n 1)"; return 1; }
+reality_origin_web_reload() {
+  local server=${1:-caddy}
+  openlist_web_reload "$server" || { log_error "$server 重新加载失败：$(service_logs "$server.service" 30 2>/dev/null | grep -iE 'error|emerg' | tail -n 1)"; return 1; }
+}
+reality_origin_caddy_reload() { reality_origin_web_reload caddy; }
+
+# Web server edits, one helper for both servers. Prints nothing on success.
+reality_origin_web_apply() {
+  local server=$1 binary=$2 config=$3 fallback=$4 webdir=$5 camouflage=$6 redirect=$7 direct=$8 deny=$9 domain=${10} realip=0 proxy=0
+  if [[ "$server" == caddy ]]; then
+    reality_origin_py apply caddy "$config" "$fallback" "$webdir" "$(reality_origin_journal)" \
+      "$([[ "$camouflage" == new ]] && printf '%s' "$domain")" "$redirect" "$direct" "$deny" "$binary"
+  else
+    (( SBM_REALITY_ORIGIN_XVER == 0 )) || proxy=1
+    "$binary" -V 2>&1 | grep -q -- '--with-http_realip_module' && realip=1
+    reality_origin_py apply nginx "$config" "$fallback" "$webdir" "$(reality_origin_journal)" \
+      "$([[ "$camouflage" == new ]] && printf '%s' "$domain")" "$redirect" "$direct" "$binary" "$proxy" "$realip" \
+      "$SBM_CERTS/$domain/fullchain.pem" "$SBM_CERTS/$domain/key.pem"
+  fi
+}
+
+# Renewed camouflage certificate on Nginx (Caddy renews its own).
+reality_origin_cert_reload() {
+  reality_origin_attach_mode || return 0
+  [[ $(reality_origin_server) == nginx && $(jq -r '.reality_origin.camouflage' "$SBM_STATE") == new ]] || return 0
+  [[ $(jq -r '.reality_origin.domain' "$SBM_STATE") == "$1" ]] || return 0
+  service_active nginx.service || return 0
+  reality_origin_web_reload nginx
 }
 
 reality_origin_kind_label() {
@@ -343,9 +375,12 @@ reality_origin_kind_label() {
 reality_origin_refresh_deny() {
   local r config binary scan lists deny current
   r=$(jq -c '.reality_origin' "$SBM_STATE") || return 1
-  config=$(jq -r '.config' <<<"$r"); binary=$(reality_origin_caddy_binary) || return 1
-  scan=$(reality_origin_scan_sites "$config" "$SBM_REALITY_ORIGIN_DIR/ranges") || return 1
+  config=$(jq -r '.config' <<<"$r")
+  scan=$(reality_origin_scan_sites "$config" "$SBM_REALITY_ORIGIN_DIR/ranges" "$(jq -r '.server' <<<"$r")") || return 1
   printf '%s\n' "$scan" >"$SBM_REALITY_ORIGIN_DIR/scan.json" || return 1
+  # Nginx rejects every name without its own server on the fallback port.
+  [[ $(jq -r '.server' <<<"$r") == caddy ]] || return 0
+  binary=$(reality_origin_caddy_binary) || return 1
   lists=$(reality_origin_lists "$scan" "$(jq -r '.domain' <<<"$r")") || return 1
   # Sites newly resolving here are not attached until resync; keep them denied.
   deny=$(jq -c --argjson direct "$(jq -c '.direct' <<<"$r")" '(.deny + .direct - $direct)|unique' <<<"$lists") || return 1
@@ -359,8 +394,7 @@ reality_origin_scan_cli() {
   require_root
   local server config context ranges work='' scan
   server=$(reality_origin_web_server) || { echo 'TCP/443 上没有 Caddy 或 Nginx 网站。'; return 0; }
-  [[ "$server" == caddy ]] || { echo '目前只支持识别 Caddy 网站。'; return 0; }
-  context=$(openlist_proxy_context caddy) || return 1
+  context=$(openlist_proxy_context "$server") || return 1
   config=$(sed -n 2p <<<"$context")
   ranges="$SBM_REALITY_ORIGIN_DIR/ranges"
   if [[ ! -s "$ranges/ipv4.txt" ]]; then
@@ -368,7 +402,7 @@ reality_origin_scan_cli() {
     ranges="$work/ranges"
     reality_origin_fetch_ranges "$ranges" || { rm -rf "$work"; return 1; }
   fi
-  scan=$(reality_origin_scan_sites "$config" "$ranges") || { [[ -z "$work" ]] || rm -rf "$work"; return 1; }
+  scan=$(reality_origin_scan_sites "$config" "$ranges" "$server") || { [[ -z "$work" ]] || rm -rf "$work"; return 1; }
   [[ -z "$work" ]] || rm -rf "$work"
   jq -r '.[].names[] | [.name, .kind] | @tsv' <<<"$scan" | while IFS=$'\t' read -r name kind; do
     printf '%-40s %s\n' "$name" "$(reality_origin_kind_label "$kind")"
@@ -427,13 +461,19 @@ _reality_origin_setup() (
   server=$(reality_origin_web_server) || {
     log_error "TCP/443 上没有 Caddy 或 Nginx 网站。本机没有网站时请用：$tool reality setup 域名"; return 1;
   }
-  [[ "$server" == caddy ]] || { log_error '目前只支持 Caddy 网站；Nginx 支持随后加入。'; return 1; }
   command_exists python3 || { log_error '需要 python3。'; return 1; }
-  context=$(openlist_proxy_context caddy) || return 1
+  context=$(openlist_proxy_context "$server") || return 1
   binary=$(sed -n 1p <<<"$context"); config=$(sed -n 2p <<<"$context")
-  version=$(caddy_version "$binary") || return 1
-  if ! printf '2.7.0\n%s\n' "$version" | sort -V -C; then
-    log_error "Caddy $version 太旧：回落入口需要 Caddy 2.7 以上（PROXY 协议）。请先升级到官方最新版。"; return 1
+  if [[ "$server" == caddy ]]; then
+    version=$(caddy_version "$binary") || return 1
+    if ! printf '2.7.0\n%s\n' "$version" | sort -V -C; then
+      log_error "Caddy $version 太旧：回落入口需要 Caddy 2.7 以上（PROXY 协议）。请先升级到官方最新版。"; return 1
+    fi
+  else
+    version=$("$binary" -v 2>&1 | sed -n 's#.*nginx/\([0-9.]*\).*#\1#p')
+    if [[ -z "$version" ]] || ! printf '1.19.4\n%s\n' "$version" | sort -V -C; then
+      log_error "Nginx ${version:-版本未知} 太旧：回落入口需要 1.19.4 以上（ssl_reject_handshake）。"; return 1
+    fi
   fi
   if ! nft=$(reality_origin_nft); then
     dependency_install_packages nftables || return 1
@@ -450,14 +490,14 @@ _reality_origin_setup() (
   work=$(mktemp -d "$SBM_RUN/reality-origin.XXXXXX") || return 1
   chmod 0700 "$work" || return 1
   reality_origin_fetch_ranges "$work/ranges" || return 1
-  scan=$(reality_origin_scan_sites "$config" "$work/ranges") || { log_error '无法读取 Caddy 网站配置。'; return 1; }
+  scan=$(reality_origin_scan_sites "$config" "$work/ranges" "$server") || { log_error "无法读取 $server 网站配置。"; return 1; }
   kind=$(jq -r --arg d "$domain" 'first(.[].names[]|select(.name==$d)|.kind) // "new"' <<<"$scan")
   case "$kind" in
     new) camouflage=new;;
     local) camouflage=site
       [[ -z "$redirect" ]] || { log_warn "$domain 是本机已有的网站，伪装时直接展示它，--redirect 不生效。"; redirect=''; };;
     cloudflare) log_error "$domain 套了 Cloudflare，不能当伪装域名；请用一个灰云子域名或直连本机的网站。"; return 1;;
-    *) log_error "$domain 已在 Caddy 里，但没有解析到本机，不能当伪装域名。"; return 1;;
+    *) log_error "$domain 已在 $server 配置里，但没有解析到本机，不能当伪装域名。"; return 1;;
   esac
   lists=$(reality_origin_lists "$scan" "$domain") || return 1
   direct=$(jq -c '.direct' <<<"$lists"); deny=$(jq -c '.deny' <<<"$lists")
@@ -479,7 +519,7 @@ _reality_origin_setup() (
     if [[ "$ufw_added" == true ]]; then ufw delete allow "$port/tcp" >/dev/null 2>&1 || recovered=false; fi
     if [[ "$web_applied" == true ]]; then
       reality_origin_py rollback "$journal" >/dev/null || recovered=false
-      reality_origin_caddy_reload || recovered=false
+      reality_origin_web_reload "$server" || recovered=false
     fi
     rm -rf -- "$webdir"
     snapshot_restore "$snapshot" || recovered=false
@@ -505,24 +545,29 @@ _reality_origin_setup() (
       fi
     fi
   fi
+  # Nginx cannot obtain certificates; a new camouflage domain needs one first.
+  if [[ "$server" == nginx && "$camouflage" == new ]] && ! cert_usable "$domain"; then
+    [[ -s "$SBM_CF_DNS_ENV" ]] || {
+      log_error "Nginx 下新子域名需要证书：先配置 $tool cert setup-cloudflare，或用直连本机的已有网站做伪装域名。"; return 1;
+    }
+    _state_transaction_run reality-certificate _cert_prepare_node_domain "$domain" || return 1
+  fi
 
   mkdir -p "$SBM_REALITY_ORIGIN_DIR" && chmod 0755 "$SBM_REALITY_ORIGIN_DIR" || return 1
   rm -rf "$SBM_REALITY_ORIGIN_DIR/ranges" "$journal"
   mv "$work/ranges" "$SBM_REALITY_ORIGIN_DIR/ranges" || return 1
   printf '%s\n' "$scan" >"$SBM_REALITY_ORIGIN_DIR/scan.json" || return 1
-  reality_origin_placeholder "$webdir" || return 1
+  [[ "$server" != caddy ]] || reality_origin_placeholder "$webdir" || return 1
   web_applied=true
-  reality_origin_py apply caddy "$config" "$fallback" "$webdir" "$journal" \
-    "$([[ "$camouflage" == new ]] && printf '%s' "$domain")" "$redirect" "$direct" "$deny" "$binary" >/dev/null 2>"$work/apply.err" || {
-    log_error "无法修改 Caddy 配置：$(tail -n 1 "$work/apply.err")"; return 1;
-  }
-  reality_origin_caddy_reload || return 1
+  reality_origin_web_apply "$server" "$binary" "$config" "$fallback" "$webdir" "$camouflage" "$redirect" "$direct" "$deny" "$domain" \
+    >/dev/null 2>"$work/apply.err" || { log_error "无法修改 $server 配置：$(tail -n 1 "$work/apply.err")"; return 1; }
+  reality_origin_web_reload "$server" || return 1
   if reality_origin_ufw_active; then ufw=true; fi
 
   candidate="$work/state.json"
   reality_origin_candidate "$id" "$domain" "$port" "$fallback" "$interfaces" "$redirect" "$ufw" \
-    "$(jq -nc --arg config "$config" --arg c "$camouflage" --argjson direct "$direct" \
-      '{mode:"attach",server:"caddy",config:$config,camouflage:$c,direct:$direct}')" "$candidate" || return 1
+    "$(jq -nc --arg server "$server" --arg config "$config" --arg c "$camouflage" --argjson direct "$direct" \
+      '{mode:"attach",server:$server,config:$config,camouflage:$c,direct:$direct}')" "$candidate" || return 1
   apply_candidate_state "$candidate" reality-origin || return 1
 
   services_written=true
@@ -534,8 +579,8 @@ _reality_origin_setup() (
     ufw allow "$port/tcp" comment "$tool reality: 443 redirect" >/dev/null || return 1
   fi
   service_enable "$SBM_REALITY_ORIGIN_REDIRECT_SERVICE" && service_start "$SBM_REALITY_ORIGIN_REDIRECT_SERVICE" || return 1
-  [[ "$camouflage" != new ]] || log_info "等待 $domain 的证书（由本机 Caddy 申请）…"
-  reality_origin_tls_ready "$domain" "$fallback" 90 || {
+  [[ "$camouflage" != new || "$server" != caddy ]] || log_info "等待 $domain 的证书（由本机 Caddy 申请）…"
+  reality_origin_tls_ready "$domain" "$fallback" 90 "$(reality_origin_fallback_proxy)" || {
     log_error "伪装域名 $domain 在回落入口上没有有效证书。检查：域名是否灰云并解析到本机、云厂商安全组是否放行 80/443。"; return 1;
   }
   # Unauthenticated TLS through the node must reach the same site.
@@ -543,9 +588,9 @@ _reality_origin_setup() (
   subscription_refresh_live || return 1
   complete=true
   log_ok "Reality 已与本机网站共用 443：节点 $id（本机端口 $port，对外 443），伪装域名 $domain"
-  log_info "Cloudflare 来源的 443 照常进网站；其他来源进 Reality，未认证的连接交给 Caddy（127.0.0.1:$fallback）。"
+  log_info "Cloudflare 来源的 443 照常进网站；其他来源进 Reality，未认证的连接交给 $server（127.0.0.1:$fallback）。"
   [[ "$direct" == '[]' ]] || log_info "直连本机的网站照常访问（经回落入口；sing-box 不传访客 IP，网站日志里这部分访客显示为 127.0.0.1）：$(jq -r 'join("、")' <<<"$direct")"
-  [[ "$deny" == '[]' ]] || log_info "其他网站在回落入口只给占位证书，直连探测看不出它们在本机：$(jq -r 'join("、")' <<<"$deny")"
+  [[ "$deny" == '[]' ]] || log_info "其他网站在回落入口不出示证书，直连探测看不出它们在本机：$(jq -r 'join("、")' <<<"$deny")"
   log_info "节点分享：$tool share $id"
   [[ "$ufw" != true ]] || log_info "UFW 已放行 $port/tcp（只接受 443 重定向过来的连接，直连仍被丢弃）；以后整理防火墙时请保留。"
 )
@@ -567,7 +612,7 @@ reality_origin_setup() {
 
 _reality_origin_detach() (
   set -Eeuo pipefail
-  local info candidate port ufw snapshot complete=false attach=false binary
+  local info candidate port ufw snapshot complete=false attach=false binary server
   info=$(jq -c '.reality_origin // empty' "$SBM_STATE") || return 1
   [[ -n "$info" ]] || { log_info '未启用 Reality 与网站共用 443。'; return 0; }
   reality_origin_attach_mode && attach=true
@@ -575,9 +620,9 @@ _reality_origin_detach() (
   ufw=$(jq -r '.ufw // false' <<<"$info")
   # Undo the web server edits first; nothing else changes if that is refused.
   if [[ "$attach" == true ]]; then
-    binary=$(reality_origin_caddy_binary) || { log_error '找不到 caddy 命令。'; return 1; }
-    reality_origin_py detach caddy "$(reality_origin_journal)" "$binary" >/dev/null || return 1
-    reality_origin_caddy_reload || log_warn '请手动重新加载 Caddy。'
+    server=$(reality_origin_server); binary=$(reality_origin_binary "$server") || return 1
+    reality_origin_py detach "$server" "$(reality_origin_journal)" "$binary" >/dev/null || return 1
+    reality_origin_web_reload "$server" || log_warn "请手动重新加载 $server。"
   fi
   snapshot=$(snapshot_create reality-origin-detach) || return 1
   export SBM_OPERATION_SNAPSHOT="$snapshot"
@@ -603,7 +648,7 @@ _reality_origin_detach() (
   fi
   rm -rf -- "$SBM_REALITY_ORIGIN_ETC" "$SBM_REALITY_ORIGIN_DIR"
   subscription_refresh_live || true
-  log_ok '已解除：443 重定向、Caddy 回落入口和防火墙放行已移除，网站不受影响；原 Reality 节点已停用，凭据保留。'
+  log_ok '已解除：443 重定向、网站回落入口和防火墙放行已移除，网站不受影响；原 Reality 节点已停用，凭据保留。'
 )
 
 reality_origin_detach() {
@@ -614,36 +659,34 @@ reality_origin_detach() {
 # Attach websites added to (or removed from) Caddy since setup.
 _reality_origin_resync() (
   set -Eeuo pipefail
-  local r config binary fallback domain camouflage redirect journal webdir scan lists direct deny old candidate
-  reality_origin_attach_mode || { log_error "没有启用 Reality 与网站共用 443（Caddy 回落入口）。"; return 1; }
+  local r config binary fallback domain camouflage redirect journal webdir scan lists direct deny old candidate server
+  reality_origin_attach_mode || { log_error "没有启用 Reality 与网站共用 443（回落入口方式）。"; return 1; }
   r=$(jq -c '.reality_origin' "$SBM_STATE")
   config=$(jq -r '.config' <<<"$r"); fallback=$(jq -r '.handshake_port' <<<"$r"); domain=$(jq -r '.domain' <<<"$r")
   camouflage=$(jq -r '.camouflage' <<<"$r"); redirect=$(jq -r '.redirect // ""' <<<"$r"); old=$(jq -c '.direct' <<<"$r")
-  binary=$(reality_origin_caddy_binary) || return 1
+  server=$(reality_origin_server); binary=$(reality_origin_binary "$server") || return 1
   journal=$(reality_origin_journal); webdir=$(reality_origin_webdir "$config")
   reality_origin_fetch_ranges "$SBM_REALITY_ORIGIN_DIR/ranges" || log_warn '本次未能更新 Cloudflare 地址段，继续使用旧列表。'
-  scan=$(reality_origin_scan_sites "$config" "$SBM_REALITY_ORIGIN_DIR/ranges") || return 1
+  scan=$(reality_origin_scan_sites "$config" "$SBM_REALITY_ORIGIN_DIR/ranges" "$server") || return 1
   printf '%s\n' "$scan" >"$SBM_REALITY_ORIGIN_DIR/scan.json"
   lists=$(reality_origin_lists "$scan" "$domain") || return 1
   direct=$(jq -c '.direct' <<<"$lists"); deny=$(jq -c '.deny' <<<"$lists")
   if [[ "$direct" == "$old" ]]; then
     reality_origin_refresh_deny || return 1
-    log_ok '网站列表没有变化需要接入；占位证书名单已更新。'; return 0
+    log_ok '网站列表没有变化需要接入。'; return 0
   fi
-  reality_origin_py detach caddy "$journal" "$binary" >/dev/null || return 1
+  reality_origin_py detach "$server" "$journal" "$binary" >/dev/null || return 1
   rm -rf "$journal"
-  reality_origin_placeholder "$webdir" || return 1
-  if ! reality_origin_py apply caddy "$config" "$fallback" "$webdir" "$journal" \
-      "$([[ "$camouflage" == new ]] && printf '%s' "$domain")" "$redirect" "$direct" "$deny" "$binary" >/dev/null; then
+  [[ "$server" != caddy ]] || reality_origin_placeholder "$webdir" || return 1
+  if ! reality_origin_web_apply "$server" "$binary" "$config" "$fallback" "$webdir" "$camouflage" "$redirect" "$direct" "$deny" "$domain" >/dev/null; then
     log_warn '新的网站列表无法接入，恢复原来的接入。'
-    rm -rf "$journal"; reality_origin_placeholder "$webdir" || true
-    reality_origin_py apply caddy "$config" "$fallback" "$webdir" "$journal" \
-      "$([[ "$camouflage" == new ]] && printf '%s' "$domain")" "$redirect" "$old" "$deny" "$binary" >/dev/null || {
-      log_error "无法恢复 Caddy 回落入口，Reality 未认证连接暂时没有去处；请运行 $SBM_REALITY_ORIGIN_TOOL reality detach 后重新接入。"; return 1;
+    rm -rf "$journal"; [[ "$server" != caddy ]] || reality_origin_placeholder "$webdir" || true
+    reality_origin_web_apply "$server" "$binary" "$config" "$fallback" "$webdir" "$camouflage" "$redirect" "$old" "$deny" "$domain" >/dev/null || {
+      log_error "无法恢复回落入口，Reality 未认证连接暂时没有去处；请运行 $SBM_REALITY_ORIGIN_TOOL reality detach 后重新接入。"; return 1;
     }
-    reality_origin_caddy_reload; return 1
+    reality_origin_web_reload "$server"; return 1
   fi
-  reality_origin_caddy_reload || return 1
+  reality_origin_web_reload "$server" || return 1
   candidate=$(mktemp "$SBM_RUN/reality-origin-resync.XXXXXX") || return 1
   jq --argjson direct "$direct" '.reality_origin.direct=$direct' "$SBM_STATE" >"$candidate" || { rm -f "$candidate"; return 1; }
   apply_candidate_state "$candidate" reality-origin-resync || { rm -f "$candidate"; return 1; }
@@ -673,7 +716,7 @@ reality_origin_maintain() { with_lock _reality_origin_maintain; }
 
 # "severity<TAB>code<TAB>message" lines for health and status.
 reality_origin_problems() {
-  local port domain cert days fallback missing
+  local port domain cert days fallback missing server
   reality_origin_enabled || return 0
   port=$(reality_origin_node_port); domain=$(jq -r '.reality_origin.domain' "$SBM_STATE")
   reality_origin_table_loaded || printf 'error\treality_origin_redirect\t443 重定向规则（nftables 表 %s）没有加载，客户端连不上。\n' "$SBM_REALITY_ORIGIN_TABLE"
@@ -681,10 +724,10 @@ reality_origin_problems() {
     printf 'error\treality_origin_ufw\tUFW 没有放行 %s/tcp，443 重定向过来的连接会被拦截（客户端连不上）。\n' "$port"
   fi
   if reality_origin_attach_mode; then
-    fallback=$(jq -r '.reality_origin.handshake_port' "$SBM_STATE")
-    if ! service_active caddy.service; then printf 'error\treality_origin_caddy\tCaddy 没有运行，网站和 Reality 伪装都不可用。\n'
-    elif ! reality_origin_tls_ready "$domain" "$fallback" 2; then
-      printf 'error\treality_origin_cert\t伪装域名 %s 在 Caddy 回落入口（127.0.0.1:%s）上没有有效证书。\n' "$domain" "$fallback"
+    fallback=$(jq -r '.reality_origin.handshake_port' "$SBM_STATE"); server=$(reality_origin_server)
+    if ! service_active "$server.service"; then printf 'error\treality_origin_web\t%s 没有运行，网站和 Reality 伪装都不可用。\n' "$server"
+    elif ! reality_origin_tls_ready "$domain" "$fallback" 2 "$(reality_origin_fallback_proxy)"; then
+      printf 'error\treality_origin_cert\t伪装域名 %s 在 %s 回落入口（127.0.0.1:%s）上没有有效证书。\n' "$domain" "$server" "$fallback"
     fi
     missing=$(jq -r --argjson direct "$(jq -c '.reality_origin.direct' "$SBM_STATE")" --arg d "$domain" \
       '[.[].names[]|select(.kind=="local")|.name]|unique - $direct - [$d] | join("、")' "$SBM_REALITY_ORIGIN_DIR/scan.json" 2>/dev/null || true)
@@ -709,12 +752,12 @@ reality_origin_status() {
   r=$(jq -c '.reality_origin' "$SBM_STATE"); port=$(reality_origin_node_port)
   if reality_origin_attach_mode; then
     deny=$(jq -c '.deny // []' "$(reality_origin_journal)/edits.json" 2>/dev/null || echo '[]')
-    jq -r --argjson port "$port" --argjson deny "$deny" '"方式：与本机网站共用 443（Caddy 回落入口）",
+    jq -r --argjson port "$port" --argjson deny "$deny" '"方式：与本机网站共用 443（\(.server) 回落入口）",
       "伪装域名：\(.domain)\(if .camouflage=="site" then "（本机已有网站）" elif (.redirect // "")!="" then "（跳转到 \(.redirect)）" else "（返回 404）" end)",
       "节点：\(.node_id)（本机端口 \($port)，对外 443）",
-      "443 入口：Cloudflare 来源 → 网站；其他来源（\(.interfaces|join("、"))）→ Reality → 未认证交给 Caddy 127.0.0.1:\(.handshake_port)",
+      "443 入口：Cloudflare 来源 → 网站；其他来源（\(.interfaces|join("、"))）→ Reality → 未认证交给 \(.server) 127.0.0.1:\(.handshake_port)",
       "直连网站（照常访问）：\(if (.direct|length)==0 then "无" else .direct|join("、") end)",
-      "只给占位证书：\(if ($deny|length)==0 then "无" else $deny|join("、") end)"' <<<"$r"
+      (if .server=="caddy" then "只给占位证书：\(if ($deny|length)==0 then "无" else $deny|join("、") end)" else "其他网站：回落入口拒绝握手，不出示证书" end)' <<<"$r"
   else
     jq -r --argjson port "$port" '"方式：网站在 Cloudflare 后（旧版独立伪装站）",
       "伪装域名：\(.domain)\(if (.redirect // "")!="" then "（跳转到 \(.redirect)）" else "" end)",

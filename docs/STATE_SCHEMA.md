@@ -5,7 +5,7 @@ Simplified example:
 ```json
 {
   "schema_version": 2,
-  "manager_version": "0.1.0-alpha.136",
+  "manager_version": "0.1.0-alpha.137",
   "settings": {
     "log_level": "info",
     "default_server_address": "edge.example.com",
@@ -318,8 +318,8 @@ restores cannot silently remove the entry. Detach restores public website TLS
 and disables the associated VLESS node while retaining credentials.
 
 `reality_origin` shares TCP/443 with websites the host already serves (`node_id`, `domain`,
-`handshake_port`, `interfaces`, `redirect`, `ufw`; mode `attach` adds `server` "caddy", `config`
-(the Caddyfile), `camouflage` "new"|"site" and `direct`, the site names attached to the fallback).
+`handshake_port`, `interfaces`, `redirect`, `ufw`; mode `attach` adds `server` "caddy"|"nginx", `config`
+(the Caddyfile or nginx.conf), `camouflage` "new"|"site" and `direct`, the site names attached to the fallback).
 The websites keep TCP/443; nftables table `sb_reality_origin` redirects TCP/443 arriving on
 `interfaces` from non-Cloudflare addresses to the node's port and drops direct connections to it
 and to `handshake_port`. The node keeps its own `port`, has `public_port` 443, `reality_xver` 0
@@ -327,7 +327,9 @@ and to `handshake_port`. The node keeps its own `port`, has `public_port` 443, `
 loopback-only listener added to the Caddyfile between `# sb-manager reality-origin begin/end`
 markers, plus `sb-reality/sites.caddy` next to the Caddyfile (camouflage site and
 placeholder-certificate blocks) and `:handshake_port` addresses appended to the `direct` site
-blocks. The edits are journaled in `var/reality-origin/journal` (`edits.json`, backups);
+blocks. For Nginx: a marked `include sb-reality/sites.conf` in the http block (a `default_server`
+with `ssl_reject_handshake on` plus the camouflage server using `certs/DOMAIN`) and marked
+`listen 127.0.0.1:handshake_port ssl` lines in the `direct` server blocks. The edits are journaled in `var/reality-origin/journal` (`edits.json`, backups);
 `scan.json` is the last site scan. The table is rendered from the cached
 `var/reality-origin/ranges/ipv{4,6}.txt` into `etc/reality-origin/redirect.nft`, which
 `sb-reality-redirect` loads with `nft -f` at boot; maintenance refreshes ranges and scan daily.

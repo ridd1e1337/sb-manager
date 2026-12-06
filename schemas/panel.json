@@ -1911,7 +1911,7 @@
          "kind": "text",
          "required": true,
          "placeholder": "la.example.com",
-         "note": "直连本机（未套 Cloudflare）的网站域名，或新的子域名（灰云指向本机；配置了 Cloudflare DNS 凭据时自动添加）。先用「查看本机网站」确认"
+         "note": "直连本机（未套 Cloudflare）的网站域名，或新的子域名（灰云指向本机；配置了 Cloudflare DNS 凭据时自动添加，Nginx 机器的证书也由它签发）。先用「查看本机网站」确认"
         },
         {
          "key": "node",
@@ -1945,7 +1945,7 @@
          "note": "只对新子域名有效；留空则返回 404"
         }
        ],
-       "confirm": "本机 Caddy 网站继续占用 443，套不套 Cloudflare 都行：Cloudflare 来源照常进网站，其他来源进 Reality，未认证的连接交给本机 Caddy 新增的回落入口（直连网站照常打开，但 sing-box 不传访客 IP；套 Cloudflare 的网站只给占位证书）。会修改 Caddyfile（带标记，可完整解除）、添加 nftables 重定向，UFW 开启时放行节点端口；失败时自动恢复。需要 Caddy 2.7 以上。"
+       "confirm": "本机 Caddy 或 Nginx 网站继续占用 443，套不套 Cloudflare 都行：Cloudflare 来源照常进网站，其他来源进 Reality，未认证的连接交给本机网站程序新增的回落入口（直连网站照常打开，但 sing-box 不传访客 IP；套 Cloudflare 的网站在那里不出示真实证书）。会修改网站配置（带标记，可完整解除）、添加 nftables 重定向，UFW 开启时放行节点端口；失败时自动恢复。需要 Caddy 2.7 或 Nginx 1.19.4 以上；Nginx 用新子域名做伪装时需已配置 Cloudflare DNS 证书。"
       },
       {
        "label": "接入新加的网站",
@@ -1953,7 +1953,7 @@
         "reality",
         "resync"
        ],
-       "confirm": "重新检查本机 Caddy 网站，把之后新加的直连网站接入 Reality 回落入口。"
+       "confirm": "重新检查本机网站，把之后新加的直连网站接入 Reality 回落入口。"
       },
       {
        "label": "解除",

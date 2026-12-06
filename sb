@@ -202,7 +202,7 @@ sb_help_full() {
   sb openlist status|install|update|setup DOMAIN [caddy|nginx]|detach DOMAIN
   sb reality status|setup DOMAIN [nginx|caddy] [--node ID] [--init-vps]|detach
   sb reality attach DOMAIN [--node ID] [--redirect URL]
-                                   与本机 Caddy 网站共用 443（套不套 Cloudflare 都行，网站照常）
+                                   与本机 Caddy/Nginx 网站共用 443（套不套 Cloudflare 都行，网站照常）
   sb reality scan|resync           查看本机网站是否套 Cloudflare | 接入之后新加的网站
   sb vps reality DOMAIN [nginx|caddy] [--node ID]  一键部署 OpenList、Reality 与基础防护
   sb update [--check]             更新管理脚本与受管 Caddy

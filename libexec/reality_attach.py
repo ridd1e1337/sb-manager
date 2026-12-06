@@ -92,6 +92,77 @@ def caddy_sites(main):
 
 
 # --------------------------------------------------------------------------
+# Nginx discovery
+
+
+def nginx_public_443(args):
+    if not args:
+        return False
+    address = args[0]
+    host, _, port = address.rpartition(':')
+    if not _:
+        host, port = '', address
+    if port != '443' or 'ssl' not in args[1:]:
+        return False
+    return host.strip('[]') not in ('127.0.0.1', '::1', 'localhost')
+
+
+def nginx_names(words):
+    names = []
+    for word in words:
+        word = word.lower()
+        if (not word or word == '_' or word[0] in '~*.' or '$' in word or '*' in word
+                or word.replace('.', '').isdigit() or ':' in word):
+            continue
+        names.append(word)
+    return names
+
+
+def nginx_sites(main):
+    """Server blocks answering HTTPS on public 443, and the main http block."""
+    main = Path(main).resolve()
+    sites, http, seen = [], [], set()
+
+    def read(path, ctx):
+        path = Path(path).resolve()
+        if path in seen or len(seen) > 512:
+            fail('Nginx include 循环或文件过多')
+        seen.add(path)
+        text = path.read_text()
+        walk(parse(text, 'nginx'), ctx, path, text)
+        seen.discard(path)
+
+    def walk(nodes, ctx, path, text):
+        for node in nodes:
+            words = node['words']
+            if words[:1] == ['include'] and 'children' not in node and len(words) == 2:
+                if '$' in words[1]:
+                    fail('Nginx 动态 include 无法处理')
+                pattern = words[1] if os.path.isabs(words[1]) else str(main.parent / words[1])
+                for match in sorted(glob.glob(pattern)):
+                    read(match, ctx)
+            elif 'children' in node:
+                if words == ['http'] and ctx == ():
+                    http.append({'file': str(path), 'node': node})
+                if words == ['server'] and ctx == ('http',):
+                    children = node['children']
+                    listens = [c['words'][1:] for c in children if c['words'][:1] == ['listen']]
+                    if any(nginx_public_443(l) for l in listens):
+                        names = []
+                        for c in children:
+                            if c['words'][:1] == ['server_name']:
+                                names += nginx_names(c['words'][1:])
+                        realip = any(c['words'][:1] in (['real_ip_header'], ['set_real_ip_from']) for c in children)
+                        if names:
+                            sites.append({'file': str(path), 'names': names, 'start': node['start'],
+                                          'open': node['open'], 'close': node['close'], 'realip': realip})
+                walk(node['children'], ctx + (words[0] if words else '',), path, text)
+
+    read(main, ())
+    return sites, http
+
+
+# --------------------------------------------------------------------------
 # Cloudflare classification
 
 
@@ -121,12 +192,12 @@ def classify(name, nets, own):
 
 
 def scan(server, main, own, ranges):
-    if server != 'caddy':
-        fail('目前只支持 Caddy 网站')
+    if server not in ('caddy', 'nginx'):
+        fail('只支持 Caddy 或 Nginx 网站')
     nets = load_ranges(ranges)
     own = {ipaddress.ip_address(a) for a in own.split(',') if a}
     result = []
-    for site in caddy_sites(main):
+    for site in (caddy_sites(main) if server == 'caddy' else nginx_sites(main)[0]):
         result.append({'file': site['file'], 'names': [
             {'name': n, 'kind': classify(n, nets, own)} for n in site['names']]})
     return result
@@ -155,8 +226,8 @@ def caddy_own_file(port, camouflage, redirect, deny, cert, key):
     lines = [f'# Managed by {TAG} (reality attach). Reached only through the REALITY node.', '']
     if camouflage:
         body = f'\tredir {redirect}{{uri}} 308' if redirect else '\trespond "Not Found" 404'
-        lines += [f'{camouflage}:{port} {{', '\ttls {', '\t\tissuer acme {', '\t\t\tdisable_http_challenge',
-                  '\t\t}', '\t}', body, '}', '']
+        # HTTP-01 (port 80, same Caddy) and TLS-ALPN (443 through the node) both work.
+        lines += [f'{camouflage}:{port} {{', body, '}', '']
     if deny:
         # A manual certificate pins these names to a meaningless self-signed
         # certificate on this listener only; their real ones stay on :443.
@@ -265,7 +336,117 @@ def caddy_own(journal_dir, deny, binary):
     return {'deny': deny}
 
 
-def remove_marked(text):
+# --------------------------------------------------------------------------
+# Nginx plan
+
+
+def nginx_validate(binary, main):
+    result = subprocess.run([binary, '-t', '-q', '-c', str(main)], text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        lines = [l for l in result.stderr.splitlines() if 'emerg' in l or 'error' in l]
+        fail('Nginx 配置检查失败：' + (lines[-1][:300] if lines else '见 nginx -t'))
+
+
+def nginx_listen(port, proxy, default=False):
+    return f'listen 127.0.0.1:{port} ssl' + (' default_server' if default else '') + (' proxy_protocol' if proxy else '') + ';'
+
+
+def nginx_realip_lines(indent):
+    return [f'{indent}set_real_ip_from 127.0.0.1;', f'{indent}real_ip_header proxy_protocol;']
+
+
+def nginx_own_file(port, proxy, realip, camouflage, redirect, cert, key):
+    lines = [f'# Managed by {TAG} (reality attach). Reached only through the REALITY node.',
+             '# Names without their own server here never complete a TLS handshake.',
+             'server {', '	' + nginx_listen(port, proxy, True), '	ssl_protocols TLSv1.2 TLSv1.3;',
+             '	ssl_reject_handshake on;', '}', '']
+    if camouflage:
+        body = f'	return 308 {redirect}$request_uri;' if redirect else '	return 404;'
+        lines += ['server {', '	' + nginx_listen(port, proxy), f'	server_name {camouflage};',
+                  f'	ssl_certificate {cert};', f'	ssl_certificate_key {key};']
+        if proxy and realip:
+            lines += nginx_realip_lines('	')
+        lines += ['	location / {', '	' + body, '	}', '}', '']
+    return '\n'.join(lines)
+
+
+def line_after(text, index):
+    """Offset just past the newline that ends the line containing index."""
+    end = text.find('\n', index)
+    return -1 if end < 0 else end + 1
+
+
+def nginx_apply(main, port, webdir, journal_dir, camouflage, redirect, direct, binary, proxy, realip, cert, key):
+    main = Path(main).resolve()
+    webdir = Path(webdir)
+    journal = Journal(journal_dir)
+    try:
+        if BEGIN in main.read_text():
+            fail('Nginx 配置里已经有本功能的配置，请先解除')
+        sites, http = nginx_sites(main)
+        http = [h for h in http if h['file'] == str(main)]
+        if len(http) != 1:
+            fail('需要 nginx.conf 里正好有一个 http 块')
+        own = webdir / 'sites.conf'
+        changes = {}
+        text = main.read_text()
+        close = http[0]['node']['close']
+        at = text.rfind('\n', 0, close) + 1
+        changes.setdefault(str(main), []).append((at, at, f'\t{BEGIN}\n\tinclude {own};\n\t{END}\n'))
+        for site in sites:
+            names = [n for n in site['names'] if n in direct]
+            if not names:
+                continue
+            source = Path(site['file']).read_text()
+            at = line_after(source, site['open'] - 1)
+            if at < 0 or at > site['close']:
+                fail('无法在单行 server 块里添加回落入口：' + site['file'])
+            body = ['\t' + BEGIN, '\t' + nginx_listen(port, proxy)]
+            if proxy and realip and not site['realip']:
+                body += nginx_realip_lines('\t')
+            body.append('\t' + END)
+            changes.setdefault(site['file'], []).append((at, at, '\n'.join(body) + '\n'))
+        files = {}
+        for name, items in changes.items():
+            files[name] = edits(Path(name).read_text(), items)
+        webdir.mkdir(parents=True, exist_ok=True)
+        os.chmod(webdir, 0o755)
+        journal.save(own)
+        atomic(own, nginx_own_file(port, proxy, realip, camouflage, redirect, cert, key), 0o644)
+        journal.installed(str(own))
+        for name, data in files.items():
+            path = journal.save(name)
+            atomic(path, data, 0o644)
+            journal.installed(path)
+        write_json(Path(journal_dir) / 'edits.json', {
+            'server': 'nginx', 'files': sorted(files), 'main': str(main), 'webdir': str(webdir), 'port': port,
+            'camouflage': camouflage, 'redirect': redirect, 'deny': []})
+        nginx_validate(binary, main)
+    except Exception:
+        journal.restore()
+        raise
+    return {'files': sorted(files), 'direct': sorted(direct)}
+
+
+def nginx_detach(journal_dir, binary):
+    record = read_json(Path(journal_dir) / 'edits.json')
+    if not record:
+        fail('找不到接入记录：' + str(journal_dir))
+    texts = {name: remove_marked(Path(name).read_text(), trim=False) for name in record['files']}
+    for name, data in texts.items():
+        atomic(name, data, 0o644)
+    webdir = Path(record['webdir'])
+    (webdir / 'sites.conf').unlink(missing_ok=True)
+    try:
+        webdir.rmdir()
+    except OSError:
+        pass
+    nginx_validate(binary, record['main'])
+    return {'files': sorted(texts)}
+
+
+def remove_marked(text, trim=True):
     out, skipping = [], False
     for line in text.splitlines(keepends=True):
         stripped = line.strip()
@@ -281,7 +462,7 @@ def remove_marked(text):
         fail('标记不完整，请手动检查配置')
     result = ''.join(out)
     # Drop the blank line left in front of the removed import.
-    while result.endswith('\n\n'):
+    while trim and result.endswith('\n\n'):
         result = result[:-1]
     return result
 
@@ -327,6 +508,13 @@ def main():
             _, _, main_file, port, webdir, journal, camouflage, redirect, direct, deny, binary = args
             out = caddy_apply(main_file, int(port), webdir, journal, camouflage, redirect,
                               set(json.loads(direct)), sorted(set(json.loads(deny))), binary)
+        elif args[:1] == ['apply'] and len(args) == 14 and args[1] == 'nginx':
+            (_, _, main_file, port, webdir, journal, camouflage, redirect, direct, binary,
+             proxy, realip, cert, key) = args
+            out = nginx_apply(main_file, int(port), webdir, journal, camouflage, redirect,
+                              set(json.loads(direct)), binary, proxy == '1', realip == '1', cert, key)
+        elif args[:1] == ['detach'] and len(args) == 4 and args[1] == 'nginx':
+            out = nginx_detach(args[2], args[3])
         elif args[:1] == ['own'] and len(args) == 4:
             out = caddy_own(args[1], sorted(set(json.loads(args[2]))), args[3])
         elif args[:1] == ['rollback'] and len(args) == 2:
