@@ -89,6 +89,39 @@ reality_origin_free_port() {
 }
 
 # Download Cloudflare's published ranges into DIR (ipv4.txt, ipv6.txt).
+# True when a REALITY handshake target resolves into Cloudflare. Unrecognised
+# connections are relayed to the target, so such a node would let anyone use
+# this server as a free path into Cloudflare. Loopback targets (the website
+# sharing mode) are never Cloudflare. When the ranges or python3 are
+# unavailable the check is skipped with a warning instead of blocking.
+reality_target_is_cloudflare() {
+  local host=$1 ranges="$SBM_REALITY_ORIGIN_DIR/ranges" work='' addresses rc
+  case "${host,,}" in 127.*|::1|localhost|'') return 1;; esac
+  command_exists python3 || { log_warn '缺少 python3，未检查握手目标是否在 Cloudflare。'; return 1; }
+  addresses=$(getent ahosts "$host" 2>/dev/null | awk '{print $1}' | sort -u)
+  [[ -n "$addresses" ]] || return 1
+  if [[ ! -s "$ranges/ipv4.txt" || ! -s "$ranges/ipv6.txt" ]]; then
+    work=$(mktemp -d "$SBM_RUN/cf-ranges.XXXXXX") || return 1
+    ranges="$work"
+    reality_origin_fetch_ranges "$ranges" >/dev/null 2>&1 || { rm -rf "$work"; log_warn '无法下载 Cloudflare 地址段，未检查握手目标。'; return 1; }
+  fi
+  python3 -I -c '
+import ipaddress, sys
+nets = [ipaddress.ip_network(l.strip()) for f in sys.argv[1:3] for l in open(f) if l.strip()]
+hit = any(any(ipaddress.ip_address(a) in n for n in nets) for a in sys.argv[3].split())
+sys.exit(0 if hit else 1)' "$ranges/ipv4.txt" "$ranges/ipv6.txt" "$addresses"
+  rc=$?
+  [[ -z "$work" ]] || rm -rf "$work"
+  return "$rc"
+}
+
+reality_target_require_not_cloudflare() {
+  ! reality_target_is_cloudflare "$1" || {
+    log_error "Reality 握手目标 $1 在 Cloudflare 上：别人能借这台服务器白用 Cloudflare、刷你的流量。请换一个不套 Cloudflare 的网站，或用「Reality 偷自己」。"
+    return 1
+  }
+}
+
 reality_origin_fetch_ranges() {
   local dir=$1 family body count tmp
   mkdir -p "$dir" || return 1

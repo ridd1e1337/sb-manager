@@ -2,7 +2,7 @@
 
 `sb-manager` 是只使用 sing-box 内核的一键安装与多协议节点管理脚本（VLESS 也由 sing-box 运行），支持 systemd 和 OpenRC，并提供可选的新 VPS 基础初始化。安装后运行 `sb`，按面板提示添加节点、申请证书和导入客户端。
 
-当前版本：`0.1.0-alpha.141`
+当前版本：`0.1.0-alpha.142`
 
 ## 第一步：安装
 
@@ -81,7 +81,7 @@ sb node add trojan --id edge --domain edge.example.com --address edge.example.co
 
 参数也可以使用 `@/path/to/fields.json`。扩展会同时进入服务端 inbound 和 sing-box 客户端 outbound，实际字段由已安装核心校验；管理器继续接管协议类型、标签、地址、端口、用户和凭据。ShadowTLS 等复合协议可在 JSON 中使用 `by_tag` 按生成的 tag 指定扩展。修改已有节点使用相同参数：`sb node set NODE_ID --sing-box-inbound-json @FILE`。
 
-VLESS 由 sing-box 运行，支持 TCP + TLS/Reality 与 Vision flow。WebSocket、gRPC、
+VLESS 由 sing-box 运行，支持 TCP + TLS/Reality 与 Vision flow。Reality 的握手目标不能是套了 Cloudflare 的网站（未认证连接会被原样转过去，别人能借机刷流量，sing-box 没有回落限速）。WebSocket、gRPC、
 HTTPUpgrade 等传输通过 sing-box 扩展同时写入服务端和客户端，分享链接按实际客户端
 配置生成：
 
