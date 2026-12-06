@@ -1586,7 +1586,8 @@
        "args": [
         "reality",
         "scan"
-       ]
+       ],
+       "show": true
       },
       {
        "label": "接入新加的网站",
