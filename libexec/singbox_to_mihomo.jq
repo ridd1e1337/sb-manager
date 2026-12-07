@@ -1,3 +1,4 @@
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # Convert one sing-box client outbound into a mihomo proxy entry.
 # Input: sing-box outbound object. $name: display name.
 # Fields mihomo cannot express are rejected with {sb_reason}; nothing is

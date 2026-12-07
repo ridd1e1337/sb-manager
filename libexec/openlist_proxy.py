@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 """Add an OpenList website without taking over an existing host name."""
 import fnmatch
 import hashlib

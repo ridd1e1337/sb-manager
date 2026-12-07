@@ -1,0 +1,35 @@
+# Files that are identical in sb-manager and xray-manager apart from the
+# product names. Edit them here only; ./sync-shared.sh writes the other copy.
+build-release.sh
+build-standalone.sh
+install.sh
+lib/bbr.sh
+lib/benchmark.sh
+lib/caddy.sh
+lib/cloudflare_dns.sh
+lib/config.sh
+lib/expiry.sh
+lib/firewall.sh
+lib/health.sh
+lib/hysteria2_tuning.sh
+lib/network.sh
+lib/notification.sh
+lib/public_ip.sh
+lib/service.sh
+lib/shaping.sh
+lib/substore_remote.sh
+lib/tcp_tuning.sh
+lib/traffic.sh
+lib/traffic_groups.sh
+lib/tunnel.sh
+lib/tunnel_routes.sh
+lib/vps.sh
+lib/website_mux.sh
+libexec/caddy_apt.py
+libexec/caddy_package.py
+libexec/component_archive.py
+libexec/openlist_proxy.py
+libexec/reality_attach.py
+libexec/singbox_to_mihomo.jq
+libexec/website_mux.py
+schemas/state-v2.schema.json

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 # Service-manager abstraction.  Logical service names keep their systemd
@@ -238,7 +239,7 @@ service_log_files() {
   native=$(service_native_name "$unit")
   case "$native" in
     sb-openlist) printf '%s\n%s\n' "$SBM_OPENLIST_LOG" "$SBM_OPENLIST_ERROR_LOG" ;;
-    sb-sing-box) printf '%s\n%s\n' "$SBM_SINGBOX_LOG" "$SBM_SINGBOX_ERROR_LOG" ;;
+    "${SBM_SERVICE%.service}") printf '%s\n%s\n' "$SBM_CORE_LOG" "$SBM_CORE_ERROR_LOG" ;;
     sb-cloudflared) printf '%s\n%s\n' "$SBM_TUNNEL_LOG" "$SBM_TUNNEL_ERROR_LOG" ;;
     sb-nginx-stream) printf '%s\n%s\n' "$SBM_NGINX_STREAM_LOG" "$SBM_NGINX_STREAM_ERROR_LOG" ;;
   esac
@@ -272,7 +273,7 @@ service_failure_report() {
   service_logs "$unit" 80 0 >&2 || true
   command_exists namei && {
     printf '%s\n' '---- 可执行文件路径权限 ----' >&2
-    namei -l "$SBM_SING_BOX_BIN" >&2 || true
+    namei -l "$SBM_CORE_BIN" >&2 || true
     printf '%s\n' '---- 配置文件路径权限 ----' >&2
     namei -l "$SBM_CONFIG" >&2 || true
   }

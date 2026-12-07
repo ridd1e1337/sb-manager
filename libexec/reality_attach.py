@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 """Attach a REALITY fallback listener to the websites the host already runs.
 
 The web server keeps TCP/443 for everybody it already serves. A second,

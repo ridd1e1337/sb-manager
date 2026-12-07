@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 SBM_TUNNEL_CREDENTIALS="${SBM_TUNNEL_CREDENTIALS:-$SBM_SECRETS/cloudflared-credentials.json}"

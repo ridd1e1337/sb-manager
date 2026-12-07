@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 firewall_snapshot_dir() { printf '%s/firewall\n' "$SBM_VAR"; }

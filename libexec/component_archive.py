@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 """Extract bounded component archives without links or paths outside the root."""
 import pathlib
 import shutil

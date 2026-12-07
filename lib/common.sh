@@ -6,7 +6,7 @@ SBM_LIB="${SBM_LIB:-${SBM_PREFIX}/lib/sb-manager}"
 SBM_BIN_DIR="${SBM_BIN_DIR:-${SBM_PREFIX}/bin}"
 if [[ -z ${SBM_VERSION:-} ]]; then
   if [[ -r "$SBM_LIB/VERSION" ]]; then SBM_VERSION=$(tr -d '[:space:]' <"$SBM_LIB/VERSION" 2>/dev/null || true); fi
-  SBM_VERSION=${SBM_VERSION:-0.1.0-alpha.142}
+  SBM_VERSION=${SBM_VERSION:-0.1.0-alpha.143}
 fi
 SBM_ETC="${SBM_ETC:-/etc/sb-manager}"
 SBM_VAR="${SBM_VAR:-/var/lib/sb-manager}"
@@ -46,6 +46,14 @@ SBM_SKIP_INIT="${SBM_SKIP_INIT:-${SBM_SKIP_SYSTEMD:-0}}"
 SBM_SKIP_SYSTEMD="${SBM_SKIP_SYSTEMD:-$SBM_SKIP_INIT}" # backward compatibility
 SBM_SINGBOX_LOG="${SBM_SINGBOX_LOG:-$SBM_LOG_DIR/sing-box.log}"
 SBM_SINGBOX_ERROR_LOG="${SBM_SINGBOX_ERROR_LOG:-$SBM_LOG_DIR/sing-box.err.log}"
+# What the modules shared with xray-manager (shared-files.txt) call the proxy
+# core this manager runs, so that they need no product-specific lines.
+SBM_CORE_LABEL=sing-box
+SBM_CORE_BIN="$SBM_SING_BOX_BIN"
+SBM_CORE_LOG="$SBM_SINGBOX_LOG"
+SBM_CORE_ERROR_LOG="$SBM_SINGBOX_ERROR_LOG"
+# Existing installs wrote this file before xray-manager existed; keep its name.
+SBM_HY2_UDP_BUFFER_SYSCTL_CONFIG="${SBM_HY2_UDP_BUFFER_SYSCTL_CONFIG:-/etc/sysctl.d/99-hysteria.conf}"
 SBM_TUNNEL_LOG="${SBM_TUNNEL_LOG:-$SBM_LOG_DIR/cloudflared.log}"
 SBM_TUNNEL_ERROR_LOG="${SBM_TUNNEL_ERROR_LOG:-$SBM_LOG_DIR/cloudflared.err.log}"
 SBM_NGINX_STREAM_LOG="${SBM_NGINX_STREAM_LOG:-$SBM_LOG_DIR/nginx-stream.log}"

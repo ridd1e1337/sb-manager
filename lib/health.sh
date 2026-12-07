@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 health_issue() {
@@ -67,7 +68,7 @@ health_resource_issues() {
   awk -v value="$load" -v max="$load_max" -v cores="$cores" 'BEGIN {exit !(value > max*cores)}' && health_issue warning resource_load_high resource "系统 1 分钟负载超过每核 ${load_max}。"
   (( ${fd%.*} > fd_max )) && health_issue warning resource_fd_high resource "系统文件描述符使用率超过 ${fd_max}%。"
   (( ${banned%.*} >= banned_max )) && health_issue warning security_banned_high fail2ban "Fail2ban 当前封禁 IP 数达到 ${banned}。"
-  (( ${restarts%.*} >= restart_max )) && health_issue warning service_restart_high sing-box "sing-box 累计自动重启次数达到 ${restarts}。"
+  (( ${restarts%.*} >= restart_max )) && health_issue warning service_restart_high "$SBM_CORE_LABEL" "$SBM_CORE_LABEL 累计自动重启次数达到 ${restarts}。"
   return 0
 }
 
@@ -88,7 +89,11 @@ health_collect_json() {
     if [[ "$SBM_SKIP_INIT" != 1 ]]; then
       enabled=$(state_enabled_count)
       if state_runtime_required && ! service_active "$SBM_SERVICE"; then
-        health_issue error singbox_inactive sing-box '存在启用节点或 API，但 sing-box 服务未运行。'
+        health_issue error singbox_inactive "$SBM_CORE_LABEL" "存在启用节点或 API，但 $SBM_CORE_LABEL 服务未运行。"
+      fi
+      # xray-manager has always reported its stopped core under this second code as well.
+      if declare -F xray_runtime_required >/dev/null 2>&1 && xray_runtime_required && ! service_active "$SBM_SERVICE"; then
+        health_issue error xray_inactive xray '存在启用的 VLESS 节点，但 Xray 服务未运行。'
       fi
       while IFS= read -r node; do
         [[ $(state_node_engine "$node") != disabled ]] || continue

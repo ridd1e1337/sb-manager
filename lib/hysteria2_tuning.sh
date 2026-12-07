@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 # Hysteria2 官方建议的 Linux UDP socket buffer 上限。只管理这两个键，
 # 避免把系统上其他 UDP/TCP 调优混入本项目的恢复范围。
 SBM_HY2_UDP_BUFFER_SIZE="${SBM_HY2_UDP_BUFFER_SIZE:-16777216}"
-SBM_HY2_UDP_BUFFER_SYSCTL_CONFIG="${SBM_HY2_UDP_BUFFER_SYSCTL_CONFIG:-/etc/sysctl.d/99-hysteria.conf}"
+# lib/common.sh may set this first: installs of the sing-box manager keep the
+# older name 99-hysteria.conf.
+SBM_HY2_UDP_BUFFER_SYSCTL_CONFIG="${SBM_HY2_UDP_BUFFER_SYSCTL_CONFIG:-/etc/sysctl.d/99-sb-manager-hysteria.conf}"
 SBM_HY2_UDP_BUFFER_BACKUP_DIR="${SBM_HY2_UDP_BUFFER_BACKUP_DIR:-$SBM_VAR/hysteria2-udp-buffer}"
 SBM_HY2_UDP_BUFFER_BACKUP_META="${SBM_HY2_UDP_BUFFER_BACKUP_META:-$SBM_HY2_UDP_BUFFER_BACKUP_DIR/previous.json}"
 SBM_HY2_UDP_BUFFER_BACKUP_CONFIG="${SBM_HY2_UDP_BUFFER_BACKUP_CONFIG:-$SBM_HY2_UDP_BUFFER_BACKUP_DIR/previous.conf}"

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.143
+
+- 与内核无关的 33 个模块（BBR / TCP 调优、防火墙、Caddy、隧道、通知、网站共用 443、流量统计、健康检查等）改为与 xray-manager 共用同一份源码：只在本仓库修改，`./sync-shared.sh` 生成 xray-manager 的副本（仅替换产品名），`shared-files.txt` 是清单。使用上没有变化。
+- 为此新增内部变量 `SBM_CORE_LABEL` / `SBM_CORE_BIN` / `SBM_CORE_LOG` / `SBM_CORE_ERROR_LOG`（共用模块用它们指代内核）；Hysteria2 UDP 缓冲的 sysctl 文件名不变（`/etc/sysctl.d/99-hysteria.conf`）。
+
 ## 0.1.0-alpha.142
 
 - 新建 Reality 节点或修改握手目标时，目标解析到 Cloudflare 就拒绝：未认证的连接会被原样转给目标，别人能借这台服务器白用 Cloudflare、刷你的流量，而 sing-box 没有 Xray 那样的回落限速。已有节点不受影响。

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 SBM_VPS_INIT_DIR="${SBM_VPS_INIT_DIR:-$SBM_VAR/vps-init}"
@@ -30,8 +31,8 @@ vps_system_support() {
   backend=$(init_system 2>/dev/null || true)
   printf '当前环境：%s / %s；包管理器分支：%s；服务管理：%s\n\n' \
     "$(uname -s)" "$(uname -m)" "$distro" "${backend:-未检测到}"
+  printf '%s 安装与节点管理：\n' "$SBM_CORE_LABEL"
   cat <<'EOF_SYSTEMS'
-sing-box 安装与节点管理：
   Debian / Ubuntu       apt      systemd
   Alpine                apk      OpenRC
   Fedora / Rocky / Alma  dnf/yum  systemd

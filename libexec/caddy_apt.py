@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 """Maintain an explicitly enrolled, standard Caddy package through APT."""
 import hashlib
 import os

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 SBM_BBR_SYSCTL_CONFIG="${SBM_BBR_SYSCTL_CONFIG:-/etc/sysctl.d/99-sb-manager-bbr.conf}"
