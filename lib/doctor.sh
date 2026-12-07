@@ -26,9 +26,9 @@ status_summary() {
   if [[ "$SBM_SKIP_INIT" == 1 ]]; then service_state='不接管服务'
   elif ! state_runtime_required; then service_state='待机（无启用节点）'
   elif service_active "$SBM_SERVICE"; then service_state='运行中'; else service_state='未运行'; fi
-  printf '%sSB Manager %s%s\n' "$C_BOLD" "$SBM_VERSION" "$C_RESET"
+  printf '%s%s %s%s\n' "$C_BOLD" "$SBM_PRODUCT_TITLE" "$SBM_VERSION" "$C_RESET"
   printf '服务管理      : %s\n' "$backend"
-  printf 'sing-box     : %s (%s)\n' "${sb_ver:-未安装}" "$service_state"
+  printf '%s     : %s (%s)\n' "$SBM_CORE_LABEL" "${sb_ver:-未安装}" "$service_state"
   printf 'cloudflared  : %s (Tunnel: %s)\n' "${cf_ver:-未安装}" "$mode"
   printf '节点          : %s 个，启用 %s 个\n' "$nodes" "$enabled"
   printf '证书          : %s 个\n' "$certs"

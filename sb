@@ -409,7 +409,7 @@ main() {
       # button runs.  The panel renders this as-is, so a new feature only needs
       # an entry in schemas/panel.json.
       [[ ${2:-} == schema && $# == 2 ]] || usage_die '用法：sb panel schema'
-      jq --arg version "$SBM_VERSION" '. + {manager_version:$version}' "$SBM_LIB/schemas/panel.json"
+      panel_schema
       ;;
     node)
       local action=${2:-list}; shift 2 || true

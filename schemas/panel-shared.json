@@ -1,0 +1,1523 @@
+{
+ "note": "Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh. Each product's schemas/panel.json refers to these by {\"shared\": KEY}.",
+ "node_actions": [
+  {
+   "label": "到期时间",
+   "args": [
+    "node",
+    "expiry",
+    "{row.id}"
+   ],
+   "fields": [
+    {
+     "key": "days",
+     "label": "有效天数",
+     "kind": "number",
+     "flag": "--days"
+    },
+    {
+     "key": "clear",
+     "label": "取消到期时间",
+     "kind": "switch",
+     "flag": "--clear"
+    }
+   ]
+  },
+  {
+   "label": "复制节点",
+   "args": [
+    "node",
+    "clone",
+    "{row.id}",
+    "{new_id}"
+   ],
+   "fields": [
+    {
+     "key": "new_id",
+     "label": "新节点 ID",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "port",
+     "label": "端口",
+     "kind": "number",
+     "flag": "--port"
+    },
+    {
+     "key": "name",
+     "label": "名称",
+     "kind": "text",
+     "flag": "--name"
+    }
+   ],
+   "note": "复制设置并生成新的凭据。"
+  },
+  {
+   "label": "轮换凭据",
+   "args": [
+    "node",
+    "rotate",
+    "{row.id}"
+   ],
+   "confirm": "这个节点现有的分享链接会全部失效，需要重新导入。"
+  },
+  {
+   "label": "客户端兼容性",
+   "args": [
+    "node",
+    "compat",
+    "{row.id}"
+   ],
+   "note": "逐个尝试导出，列出哪些客户端能用这个节点，不能用的说明原因。"
+  }
+ ],
+ "sections": {
+  "traffic/流量分组": {
+   "title": "流量分组",
+   "note": "让几个节点共用一份额度；用完后组内节点一起停止，到重置日恢复。一个节点只能属于一个分组。",
+   "table": {
+    "cmd": [
+     "traffic",
+     "group",
+     "status",
+     "--json"
+    ],
+    "empty": "还没有分组。",
+    "columns": [
+     {
+      "label": "分组",
+      "path": "id",
+      "kind": "mono"
+     },
+     {
+      "label": "节点",
+      "path": "nodes",
+      "kind": "list"
+     },
+     {
+      "label": "额度",
+      "path": "quota_bytes",
+      "kind": "bytes"
+     },
+     {
+      "label": "已用",
+      "path": "used_bytes",
+      "kind": "bytes"
+     },
+     {
+      "label": "剩余",
+      "path": "remaining_bytes",
+      "kind": "bytes"
+     },
+     {
+      "label": "计量",
+      "path": "quota_mode",
+      "map": {
+       "total": "上行 + 下行",
+       "download": "仅下行"
+      }
+     },
+     {
+      "label": "重置日",
+      "path": "reset_day"
+     },
+     {
+      "label": "已用完",
+      "path": "exhausted",
+      "kind": "bool"
+     }
+    ],
+    "row_actions": [
+     {
+      "label": "修改",
+      "args": [
+       "traffic",
+       "group",
+       "set",
+       "{row.id}"
+      ],
+      "fields": [
+       {
+        "key": "nodes",
+        "label": "节点 ID",
+        "kind": "tags",
+        "flag": "--nodes",
+        "required": true,
+        "note": "点选要包含的节点",
+        "source": {
+         "cmd": [
+          "node",
+          "list",
+          "--json"
+         ],
+         "value": "id",
+         "text": "name"
+        }
+       },
+       {
+        "key": "quota",
+        "label": "共用额度",
+        "kind": "text",
+        "flag": "--quota",
+        "required": true,
+        "placeholder": "如 500G"
+       },
+       {
+        "key": "reset_day",
+        "label": "每月重置日",
+        "kind": "number",
+        "flag": "--reset-day",
+        "placeholder": "1-28，默认 1"
+       },
+       {
+        "key": "quota_mode",
+        "label": "计量方式",
+        "kind": "select",
+        "flag": "--quota-mode",
+        "options": [
+         {
+          "value": "total",
+          "label": "上行 + 下行"
+         },
+         {
+          "value": "download",
+          "label": "仅下行"
+         }
+        ]
+       }
+      ],
+      "note": "会整体替换这个分组的设置，请把节点和额度重新填完整；本周期已用流量保留。"
+     },
+     {
+      "label": "清零",
+      "args": [
+       "traffic",
+       "group",
+       "reset",
+       "{row.id}"
+      ],
+      "confirm": "把这个分组本周期的已用流量清零。"
+     },
+     {
+      "label": "删除",
+      "args": [
+       "traffic",
+       "group",
+       "remove",
+       "{row.id}"
+      ],
+      "danger": true,
+      "confirm": "删除这个分组，组内节点不再共用额度。节点各自的流量设置保留。"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "新建分组",
+     "args": [
+      "traffic",
+      "group",
+      "set",
+      "{id}"
+     ],
+     "primary": true,
+     "fields": [
+      {
+       "key": "id",
+       "label": "分组 ID",
+       "kind": "text",
+       "required": true,
+       "placeholder": "小写字母、数字、. _ -"
+      },
+      {
+       "key": "nodes",
+       "label": "节点 ID",
+       "kind": "tags",
+       "flag": "--nodes",
+       "required": true,
+       "note": "点选要包含的节点",
+       "source": {
+        "cmd": [
+         "node",
+         "list",
+         "--json"
+        ],
+        "value": "id",
+        "text": "name"
+       }
+      },
+      {
+       "key": "quota",
+       "label": "共用额度",
+       "kind": "text",
+       "flag": "--quota",
+       "required": true,
+       "placeholder": "如 500G"
+      },
+      {
+       "key": "reset_day",
+       "label": "每月重置日",
+       "kind": "number",
+       "flag": "--reset-day",
+       "placeholder": "1-28，默认 1"
+      },
+      {
+       "key": "quota_mode",
+       "label": "计量方式",
+       "kind": "select",
+       "flag": "--quota-mode",
+       "options": [
+        {
+         "value": "total",
+         "label": "上行 + 下行"
+        },
+        {
+         "value": "download",
+         "label": "仅下行"
+        }
+       ]
+      }
+     ],
+     "note": "加入分组的节点会自动开启流量统计。"
+    }
+   ]
+  },
+  "tunnel/Cloudflare Tunnel": {
+   "title": "Cloudflare Tunnel",
+   "note": "让 VMess-WS-CF 节点经 Cloudflare 网络对外提供服务，本机不需要开放端口。临时隧道不用域名，但地址会变；固定隧道使用您自己的域名。需要先安装下方的 cloudflared。",
+   "status": {
+    "cmd": [
+     "tunnel",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "模式",
+      "path": "mode",
+      "map": {
+       "none": "未开启",
+       "quick": "临时隧道",
+       "fixed": "固定隧道",
+       "managed": "多域名隧道"
+      }
+     },
+     {
+      "label": "服务",
+      "path": "service_state",
+      "map": {
+       "running": "运行中",
+       "active": "运行中",
+       "stopped": "已停止",
+       "inactive": "已停止",
+       "off": "未启用",
+       "failed": "异常",
+       "test": "测试"
+      }
+     },
+     {
+      "label": "节点",
+      "path": "node_id",
+      "kind": "mono",
+      "empty": "无"
+     },
+     {
+      "label": "域名",
+      "path": "domain",
+      "kind": "mono",
+      "empty": "无"
+     },
+     {
+      "label": "客户端连接地址",
+      "path": "client_address",
+      "kind": "mono",
+      "hide_empty": true
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "开启临时隧道",
+     "args": [
+      "tunnel",
+      "quick",
+      "{node}"
+     ],
+     "primary": true,
+     "fields": [
+      {
+       "key": "node",
+       "label": "节点",
+       "kind": "select",
+       "source": {
+        "key": "node",
+        "label": "节点",
+        "cmd": [
+         "node",
+         "list",
+         "--json"
+        ],
+        "value": "id",
+        "text": "name",
+        "filter": {
+         "protocol": [
+          "vmess-ws-cf"
+         ]
+        }
+       },
+       "required": true
+      }
+     ],
+     "confirm": "为这个节点开启 trycloudflare.com 临时隧道，会替换当前的隧道设置。只支持 VMess-WS-CF 节点。"
+    },
+    {
+     "label": "开启固定隧道",
+     "args": [
+      "tunnel",
+      "fixed",
+      "{node}",
+      "{domain}",
+      "{token}",
+      "{client_address?}"
+     ],
+     "fields": [
+      {
+       "key": "node",
+       "label": "节点",
+       "kind": "select",
+       "source": {
+        "key": "node",
+        "label": "节点",
+        "cmd": [
+         "node",
+         "list",
+         "--json"
+        ],
+        "value": "id",
+        "text": "name",
+        "filter": {
+         "protocol": [
+          "vmess-ws-cf"
+         ]
+        }
+       },
+       "required": true
+      },
+      {
+       "key": "domain",
+       "label": "隧道域名",
+       "kind": "text",
+       "required": true,
+       "placeholder": "node.example.com"
+      },
+      {
+       "key": "token",
+       "label": "Tunnel Token",
+       "kind": "text",
+       "required": true,
+       "note": "在 Cloudflare Zero Trust 创建隧道时给出的令牌",
+       "secret": true
+      },
+      {
+       "key": "client_address",
+       "label": "客户端连接地址",
+       "kind": "text",
+       "placeholder": "留空与域名相同",
+       "note": "可填优选域名或 IP"
+      }
+     ],
+     "confirm": "会替换当前的隧道设置。完成后还要在 Cloudflare 隧道里把这个域名指向输出中提示的本机地址。只支持 VMess-WS-CF 节点。"
+    },
+    {
+     "label": "刷新临时域名",
+     "args": [
+      "tunnel",
+      "refresh"
+     ]
+    },
+    {
+     "label": "更换 Token",
+     "args": [
+      "tunnel",
+      "set-token",
+      "{token}"
+     ],
+     "fields": [
+      {
+       "key": "token",
+       "label": "新的 Tunnel Token",
+       "kind": "text",
+       "required": true,
+       "secret": true
+      }
+     ],
+     "note": "仅用于固定隧道。"
+    },
+    {
+     "label": "查看状态",
+     "args": [
+      "tunnel",
+      "status"
+     ],
+     "show": true
+    },
+    {
+     "label": "停止隧道",
+     "args": [
+      "tunnel",
+      "stop"
+     ],
+     "danger": true,
+     "confirm": "停止并移除隧道服务，节点本身保留。"
+    }
+   ]
+  },
+  "tunnel/多域名隧道路由": {
+   "title": "多域名隧道路由",
+   "note": "用一条隧道把多个域名分别转到本机的不同端口。要先用隧道 ID 和凭据文件启用，再添加路由；每个域名的 CNAME 需指向「隧道 ID.cfargotunnel.com」。",
+   "table": {
+    "cmd": [
+     "tunnel",
+     "route",
+     "list"
+    ],
+    "empty": "还没有路由。",
+    "columns": [
+     {
+      "label": "名称",
+      "path": "id",
+      "kind": "mono"
+     },
+     {
+      "label": "域名",
+      "path": "hostname",
+      "kind": "mono"
+     },
+     {
+      "label": "转到",
+      "path": "service",
+      "kind": "mono"
+     },
+     {
+      "label": "路径",
+      "path": "path",
+      "kind": "mono",
+      "empty": "全部"
+     }
+    ],
+    "row_actions": [
+     {
+      "label": "删除",
+      "args": [
+       "tunnel",
+       "route",
+       "remove",
+       "{row.id}"
+      ],
+      "danger": true,
+      "confirm": "删除这条隧道路由。"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "添加路由",
+     "args": [
+      "tunnel",
+      "route",
+      "add",
+      "{id}",
+      "{domain}",
+      "{service}",
+      "{path?}"
+     ],
+     "primary": true,
+     "fields": [
+      {
+       "key": "id",
+       "label": "名称",
+       "kind": "text",
+       "required": true,
+       "placeholder": "小写字母、数字、. _ -"
+      },
+      {
+       "key": "domain",
+       "label": "域名",
+       "kind": "text",
+       "required": true,
+       "placeholder": "app.example.com"
+      },
+      {
+       "key": "service",
+       "label": "转到本机地址",
+       "kind": "text",
+       "required": true,
+       "placeholder": "http://127.0.0.1:8080",
+       "note": "只能是本机地址"
+      },
+      {
+       "key": "path",
+       "label": "只匹配这个路径",
+       "kind": "text",
+       "placeholder": "留空匹配全部，如 /api"
+      }
+     ]
+    },
+    {
+     "label": "启用多域名隧道",
+     "args": [
+      "tunnel",
+      "managed",
+      "{uuid}",
+      "{credentials}"
+     ],
+     "fields": [
+      {
+       "key": "uuid",
+       "label": "隧道 ID",
+       "kind": "text",
+       "required": true,
+       "placeholder": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+      },
+      {
+       "key": "credentials",
+       "label": "凭据文件路径",
+       "kind": "text",
+       "required": true,
+       "placeholder": "/root/.cloudflared/隧道ID.json",
+       "note": "这台服务器上的文件，由 cloudflared tunnel create 生成"
+      }
+     ],
+     "confirm": "会替换当前的隧道设置，改为由本机管理的多域名隧道。"
+    }
+   ]
+  },
+  "tunnel/cloudflared 程序": {
+   "title": "cloudflared 程序",
+   "note": "Cloudflare Tunnel 的客户端程序，使用隧道前需要先安装。",
+   "status": {
+    "cmd": [
+     "cloudflared",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "已安装",
+      "path": "installed",
+      "kind": "bool"
+     },
+     {
+      "label": "版本",
+      "path": "version",
+      "kind": "mono",
+      "empty": "无"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "安装",
+     "args": [
+      "cloudflared",
+      "install"
+     ],
+     "confirm": "下载并安装最新版 cloudflared。"
+    },
+    {
+     "label": "更新",
+     "args": [
+      "cloudflared",
+      "update"
+     ],
+     "confirm": "下载最新版 cloudflared；正在运行的隧道会重启。"
+    },
+    {
+     "label": "更新策略",
+     "args": [
+      "cloudflared",
+      "policy",
+      "{policy}"
+     ],
+     "fields": [
+      {
+       "key": "policy",
+       "label": "策略",
+       "kind": "select",
+       "required": true,
+       "options": [
+        {
+         "value": "manual",
+         "label": "手动：只在我点更新时更新"
+        },
+        {
+         "value": "notify",
+         "label": "通知：有新版本时提醒"
+        },
+        {
+         "value": "patch",
+         "label": "补丁：自动更新小版本"
+        },
+        {
+         "value": "stable",
+         "label": "稳定：自动跟随最新稳定版"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "web/Reality 偷自己（用本机网站伪装）": {
+   "title": "Reality 偷自己（用本机网站伪装）",
+   "note": "Reality 节点认得出自己的客户端：认出来就代理，认不出来（探测、扫描、浏览器）就原样交给伪装网站，所以它不需要自己的证书，也不需要上面的 443 分流。本机已有网站时用「与本机网站共用 443」；本机还没有网站时才会出现「一键建站」。",
+   "status": {
+    "cmd": [
+     "reality",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "状态",
+      "path": "mode",
+      "map": {
+       "none": "未使用",
+       "attach": "与本机网站共用 443",
+       "site": "一键建站",
+       "legacy": "旧版接入"
+      }
+     },
+     {
+      "label": "伪装域名",
+      "path": "domain",
+      "kind": "mono",
+      "hide_empty": true
+     },
+     {
+      "label": "节点",
+      "path": "node_id",
+      "kind": "mono",
+      "hide_empty": true
+     },
+     {
+      "label": "网站程序",
+      "path": "server",
+      "kind": "mono",
+      "hide_empty": true
+     },
+     {
+      "label": "443 上的网站程序",
+      "path": "web_server",
+      "kind": "mono",
+      "empty": "无"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "查看",
+     "args": [
+      "reality",
+      "status"
+     ],
+     "show": true
+    },
+    {
+     "label": "与本机网站共用 443",
+     "args": [
+      "reality",
+      "attach",
+      "{domain}"
+     ],
+     "fields": [
+      {
+       "key": "domain",
+       "label": "伪装网站",
+       "kind": "select",
+       "required": true,
+       "source": {
+        "key": "domain",
+        "label": "伪装网站",
+        "cmd": [
+         "reality",
+         "scan",
+         "--json"
+        ],
+        "value": "value",
+        "text": "label",
+        "empty": "没有可用的伪装网站：本机网站都套了 Cloudflare 时，需要先在面板「设置」里配置 Cloudflare DNS，脚本才能自动新建子域名。"
+       },
+       "note": "选本机直连（没套 Cloudflare）的网站，或让脚本新建一个子域名；套了 Cloudflare 的网站不能当伪装网站"
+      },
+      {
+       "key": "node",
+       "label": "使用哪个节点",
+       "kind": "select",
+       "source": {
+        "key": "node",
+        "label": "节点",
+        "cmd": [
+         "node",
+         "list",
+         "--json"
+        ],
+        "value": "id",
+        "text": "name",
+        "filter": {
+         "protocol": [
+          "vless"
+         ]
+        }
+       },
+       "flag": "--node",
+       "empty_label": "自动（推荐：沿用之前的 Reality 节点，没有就新建）"
+      },
+      {
+       "key": "redirect",
+       "label": "有人直接打开新子域名时跳转到",
+       "kind": "text",
+       "flag": "--redirect",
+       "placeholder": "可不填，例如 https://www.example.com",
+       "note": "只对「新建子域名」有效；不填就显示 404"
+      }
+     ],
+     "confirm": "会给网站程序加几行带标记的配置，并添加 443 转发规则；网站不中断，出错自动恢复，点「解除」可以完整还原。",
+     "primary": true,
+     "when": {
+      "path": "offer_setup",
+      "eq": false
+     },
+     "note": "开启后，网站照常访问，Reality 节点也走 443 端口。别人探测这台服务器时，只能看到下面选的「伪装网站」，看不出这里有节点。一般只要选好伪装网站，其他保持默认，点确定即可。"
+    },
+    {
+     "label": "查看本机网站",
+     "args": [
+      "reality",
+      "scan"
+     ],
+     "show": true
+    },
+    {
+     "label": "接入新加的网站",
+     "args": [
+      "reality",
+      "resync"
+     ],
+     "confirm": "重新检查本机网站，把之后新加的直连网站接入 Reality 回落入口。"
+    },
+    {
+     "label": "一键建站",
+     "args": [
+      "reality",
+      "setup",
+      "{domain}",
+      "{server?}"
+     ],
+     "primary": false,
+     "fields": [
+      {
+       "key": "domain",
+       "label": "网站域名",
+       "kind": "text",
+       "required": true,
+       "placeholder": "www.example.com",
+       "note": "域名需已解析到这台服务器"
+      },
+      {
+       "key": "server",
+       "label": "网站程序",
+       "kind": "select",
+       "options": [
+        {
+         "value": "nginx",
+         "label": "Nginx"
+        },
+        {
+         "value": "caddy",
+         "label": "Caddy"
+        }
+       ],
+       "empty_label": "默认（Nginx）"
+      },
+      {
+       "key": "node",
+       "label": "使用的节点",
+       "kind": "select",
+       "source": {
+        "key": "node",
+        "label": "节点",
+        "cmd": [
+         "node",
+         "list",
+         "--json"
+        ],
+        "value": "id",
+        "text": "name",
+        "filter": {
+         "protocol": [
+          "vless"
+         ]
+        }
+       },
+       "flag": "--node",
+       "empty_label": "自动（使用 443 上的 VLESS 节点，没有则新建）"
+      }
+     ],
+     "confirm": "只在本机还没有网站时使用：安装 OpenList 网盘和网站程序、准备证书，并让 Reality 占用 443；失败时自动恢复。",
+     "when": {
+      "path": "offer_setup",
+      "eq": true
+     }
+    },
+    {
+     "label": "解除",
+     "args": [
+      "reality",
+      "detach"
+     ],
+     "danger": true,
+     "confirm": "移除 Reality 与网站的接入并停用对应的节点（凭据保留），网站本身恢复原样。"
+    }
+   ]
+  },
+  "web/OpenList": {
+   "title": "OpenList",
+   "note": "OpenList 网盘程序：安装后只在本机监听，绑定域名后才能从外网访问。",
+   "status": {
+    "cmd": [
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "状态",
+      "path": "components.openlist.state",
+      "map": {
+       "not_installed": "未安装",
+       "installed": "已安装",
+       "running": "运行中",
+       "stopped": "已停止",
+       "active": "运行中",
+       "inactive": "已停止"
+      }
+     },
+     {
+      "label": "版本",
+      "path": "components.openlist.version",
+      "kind": "mono",
+      "empty": "无"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "查看",
+     "args": [
+      "openlist",
+      "status"
+     ],
+     "show": true
+    },
+    {
+     "label": "安装",
+     "args": [
+      "openlist",
+      "install"
+     ],
+     "confirm": "下载并安装 OpenList，作为本机服务运行。"
+    },
+    {
+     "label": "更新",
+     "args": [
+      "openlist",
+      "update"
+     ],
+     "confirm": "更新 OpenList 到最新版，服务会短暂重启。"
+    },
+    {
+     "label": "绑定域名",
+     "args": [
+      "openlist",
+      "setup",
+      "{domain}",
+      "{server?}"
+     ],
+     "fields": [
+      {
+       "key": "domain",
+       "label": "网站域名",
+       "kind": "text",
+       "required": true,
+       "placeholder": "pan.example.com",
+       "note": "域名需已解析到这台服务器"
+      },
+      {
+       "key": "server",
+       "label": "网站程序",
+       "kind": "select",
+       "options": [
+        {
+         "value": "caddy",
+         "label": "Caddy"
+        },
+        {
+         "value": "nginx",
+         "label": "Nginx"
+        }
+       ],
+       "empty_label": "默认（Caddy）"
+      }
+     ],
+     "confirm": "会在网站程序里为这个域名添加反向代理。使用 Nginx 时需要已配置好证书申请。"
+    },
+    {
+     "label": "解绑域名",
+     "args": [
+      "openlist",
+      "detach",
+      "{domain}"
+     ],
+     "danger": true,
+     "fields": [
+      {
+       "key": "domain",
+       "label": "网站域名",
+       "kind": "text",
+       "required": true,
+       "placeholder": "pan.example.com"
+      }
+     ],
+     "confirm": "从网站程序里移除这个域名的 OpenList 入口，OpenList 本身和数据保留。"
+    }
+   ]
+  },
+  "system/管理脚本": {
+   "title": "管理脚本",
+   "status": {
+    "cmd": [
+     "update",
+     "auto",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "自动更新",
+      "path": "enabled",
+      "kind": "bool",
+      "labels": [
+       "开启",
+       "关闭"
+      ]
+     },
+     {
+      "label": "每天",
+      "path": "local_time"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "立即更新",
+     "args": [
+      "update"
+     ],
+     "yes": true
+    },
+    {
+     "label": "开启自动更新",
+     "args": [
+      "update",
+      "auto",
+      "enable"
+     ]
+    },
+    {
+     "label": "关闭自动更新",
+     "args": [
+      "update",
+      "auto",
+      "disable"
+     ]
+    }
+   ]
+  },
+  "system/入口地址": {
+   "title": "入口地址",
+   "note": "分享链接里使用的服务器地址。换了公网 IP 后点「刷新公网 IP」，分享链接和解析记录会一起更新。",
+   "actions": [
+    {
+     "label": "查看",
+     "args": [
+      "settings",
+      "show"
+     ],
+     "show": true
+    },
+    {
+     "label": "刷新公网 IP",
+     "args": [
+      "settings",
+      "refresh-ip"
+     ]
+    },
+    {
+     "label": "设置入口地址",
+     "args": [
+      "settings",
+      "address",
+      "{address}"
+     ],
+     "fields": [
+      {
+       "key": "address",
+       "label": "地址",
+       "kind": "text",
+       "required": true,
+       "placeholder": "auto 表示自动使用公网 IP"
+      }
+     ]
+    },
+    {
+     "label": "出站 IP 偏好",
+     "args": [
+      "settings",
+      "outbound-ip",
+      "{mode}"
+     ],
+     "fields": [
+      {
+       "key": "mode",
+       "label": "偏好",
+       "kind": "select",
+       "required": true,
+       "options": [
+        {
+         "value": "prefer_ipv4",
+         "label": "优先 IPv4"
+        },
+        {
+         "value": "prefer_ipv6",
+         "label": "优先 IPv6"
+        },
+        {
+         "value": "ipv4_only",
+         "label": "仅 IPv4"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "system/BBR": {
+   "title": "BBR",
+   "note": "TCP 拥塞控制算法，通常开启后速度更稳定。",
+   "status": {
+    "cmd": [
+     "bbr",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "BBR",
+      "path": "enabled",
+      "kind": "bool",
+      "labels": [
+       "开启",
+       "关闭"
+      ]
+     },
+     {
+      "label": "当前算法",
+      "path": "congestion_control",
+      "kind": "mono"
+     },
+     {
+      "label": "队列",
+      "path": "qdisc",
+      "kind": "mono"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "开启",
+     "args": [
+      "bbr",
+      "enable"
+     ]
+    },
+    {
+     "label": "关闭",
+     "args": [
+      "bbr",
+      "disable"
+     ]
+    }
+   ]
+  },
+  "system/TCP 缓冲区": {
+   "title": "TCP 缓冲区",
+   "note": "按带宽和延迟调整 TCP 缓冲区，适合高带宽或高延迟线路。",
+   "status": {
+    "cmd": [
+     "tcp",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "优化",
+      "path": "enabled",
+      "kind": "bool",
+      "labels": [
+       "开启",
+       "关闭"
+      ]
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "开启",
+     "args": [
+      "tcp",
+      "enable"
+     ],
+     "fields": [
+      {
+       "key": "bandwidth",
+       "label": "带宽（Mbps）",
+       "kind": "number",
+       "flag": "--bandwidth",
+       "required": true
+      },
+      {
+       "key": "rtt",
+       "label": "到用户的延迟（毫秒）",
+       "kind": "number",
+       "flag": "--rtt",
+       "required": true
+      }
+     ]
+    },
+    {
+     "label": "关闭",
+     "args": [
+      "tcp",
+      "disable"
+     ]
+    }
+   ]
+  },
+  "system/Hysteria2 UDP 缓冲区": {
+   "title": "Hysteria2 UDP 缓冲区",
+   "note": "Hysteria2 等 QUIC 协议需要更大的 UDP 缓冲区才能跑满带宽。",
+   "status": {
+    "cmd": [
+     "hy2",
+     "buffer",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "优化",
+      "path": "enabled",
+      "kind": "bool",
+      "labels": [
+       "开启",
+       "关闭"
+      ]
+     },
+     {
+      "label": "接收上限",
+      "path": "rmem_max",
+      "kind": "mono"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "开启",
+     "args": [
+      "hy2",
+      "buffer",
+      "enable"
+     ]
+    },
+    {
+     "label": "关闭",
+     "args": [
+      "hy2",
+      "buffer",
+      "disable"
+     ]
+    }
+   ]
+  },
+  "system/健康检查": {
+   "title": "健康检查",
+   "note": "定期检查证书到期、磁盘、内存和服务状态，有问题时通过通知渠道提醒。",
+   "status": {
+    "cmd": [
+     "health",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "定期检查",
+      "path": "enabled",
+      "kind": "bool",
+      "labels": [
+       "开启",
+       "关闭"
+      ]
+     },
+     {
+      "label": "证书提前提醒（天）",
+      "path": "certificate_warn_days"
+     },
+     {
+      "label": "磁盘已用",
+      "path": "resources_current.disk_used_percent",
+      "suffix": "%"
+     },
+     {
+      "label": "内存已用",
+      "path": "resources_current.memory_used_percent",
+      "suffix": "%"
+     },
+     {
+      "label": "上次检查",
+      "path": "last_report.checked_at",
+      "kind": "date",
+      "hide_empty": true
+     },
+     {
+      "label": "错误",
+      "path": "last_report.summary.errors",
+      "hide_empty": true
+     },
+     {
+      "label": "警告",
+      "path": "last_report.summary.warnings",
+      "hide_empty": true
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "立即检查",
+     "args": [
+      "health",
+      "check"
+     ],
+     "show": true
+    },
+    {
+     "label": "查看设置",
+     "args": [
+      "health",
+      "status"
+     ],
+     "show": true
+    },
+    {
+     "label": "开启",
+     "args": [
+      "health",
+      "enable",
+      "{days?}"
+     ],
+     "fields": [
+      {
+       "key": "days",
+       "label": "证书到期前几天提醒",
+       "kind": "number",
+       "placeholder": "1-365，留空保持当前"
+      }
+     ]
+    },
+    {
+     "label": "关闭",
+     "args": [
+      "health",
+      "disable"
+     ]
+    },
+    {
+     "label": "提醒阈值",
+     "args": [
+      "health",
+      "configure"
+     ],
+     "note": "超过阈值时提醒。只填需要修改的项，至少填一项。",
+     "fields": [
+      {
+       "key": "disk_free",
+       "label": "磁盘剩余低于（%）",
+       "kind": "number",
+       "flag": "--disk-free",
+       "placeholder": "1-99"
+      },
+      {
+       "key": "memory_max",
+       "label": "内存占用高于（%）",
+       "kind": "number",
+       "flag": "--memory-max",
+       "placeholder": "1-100"
+      },
+      {
+       "key": "inode_max",
+       "label": "inode 占用高于（%）",
+       "kind": "number",
+       "flag": "--inode-max",
+       "placeholder": "1-100"
+      },
+      {
+       "key": "load_per_core",
+       "label": "每核负载高于",
+       "kind": "text",
+       "flag": "--load-per-core",
+       "placeholder": "如 2"
+      },
+      {
+       "key": "fd_max",
+       "label": "文件句柄占用高于（%）",
+       "kind": "number",
+       "flag": "--fd-max",
+       "placeholder": "1-100"
+      },
+      {
+       "key": "banned_warn",
+       "label": "Fail2ban 封禁数达到",
+       "kind": "number",
+       "flag": "--banned-warn"
+      },
+      {
+       "key": "restart_warn",
+       "label": "服务重启次数达到",
+       "kind": "number",
+       "flag": "--restart-warn"
+      }
+     ]
+    }
+   ]
+  },
+  "system/防火墙": {
+   "title": "防火墙",
+   "note": "面板不会自动修改防火墙。节点端口没有放行时客户端连不上。",
+   "status": {
+    "cmd": [
+     "firewall",
+     "status",
+     "--json"
+    ],
+    "items": [
+     {
+      "label": "UFW",
+      "path": "ufw.active",
+      "kind": "bool",
+      "labels": [
+       "运行中",
+       "未运行"
+      ]
+     },
+     {
+      "label": "Fail2ban",
+      "path": "fail2ban.active",
+      "kind": "bool",
+      "labels": [
+       "运行中",
+       "未运行"
+      ]
+     }
+    ]
+   },
+   "table": {
+    "cmd": [
+     "firewall",
+     "ports",
+     "--json"
+    ],
+    "empty": "没有节点端口。",
+    "columns": [
+     {
+      "label": "节点端口",
+      "path": "port",
+      "kind": "mono"
+     },
+     {
+      "label": "协议",
+      "path": "transport"
+     }
+    ]
+   },
+   "actions": [
+    {
+     "label": "在 UFW 放行节点端口",
+     "args": [
+      "firewall",
+      "ufw-allow",
+      "--yes"
+     ],
+     "confirm": "把上面列出的节点端口加入 UFW 允许规则，不改动其他规则。"
+    }
+   ]
+  },
+  "system/备份与清理": {
+   "title": "备份与清理",
+   "note": "脚本没有整机备份命令；这里可以把节点导出成客户端配置文件、备份 Sub-Store 数据，以及清理缓存和旧日志。备份文件含凭据，请妥善保管。",
+   "actions": [
+    {
+     "label": "导出节点配置",
+     "args": [
+      "export",
+      "outbounds"
+     ],
+     "confirm": "把所有启用的节点导出成客户端出站配置文件，保存在这台服务器上；文件含凭据。"
+    },
+    {
+     "label": "备份 Sub-Store",
+     "args": [
+      "substore",
+      "backup",
+      "{file}"
+     ],
+     "fields": [
+      {
+       "key": "file",
+       "label": "保存到（服务器上的路径）",
+       "kind": "text",
+       "required": true,
+       "placeholder": "/root/substore-backup.tar.gz"
+      }
+     ],
+     "note": "需要已安装 Sub-Store；备份期间 Sub-Store 会短暂停止。"
+    },
+    {
+     "label": "查看清理策略",
+     "args": [
+      "maintenance",
+      "status"
+     ],
+     "show": true
+    },
+    {
+     "label": "立即清理",
+     "args": [
+      "maintenance",
+      "run"
+     ],
+     "confirm": "清理下载缓存和超过保留期的日志，不影响节点、证书和备份。"
+    }
+   ]
+  }
+ }
+}

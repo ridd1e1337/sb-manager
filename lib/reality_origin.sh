@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
+
+# The functions and settings that depend on the proxy core are kept apart, in
+# a file each repository writes for itself.
+# shellcheck source=/dev/null
+source "${BASH_SOURCE[0]%.sh}_engine.sh"
 
 # REALITY on TCP/443 next to the websites the host already serves.
 #
 # The web server keeps TCP/443. nftables redirects TCP/443 from addresses
 # outside Cloudflare to the REALITY node's own port, so Cloudflare keeps
 # reaching the websites directly. Authenticated clients are proxied; every
-# other connection is passed (with PROXY protocol, so sites see the real
-# client; with sing-box without it) to a loopback-only extra listener added to
-# the SAME web server:
+# other connection is passed (with PROXY protocol where the core can send it,
+# so sites see the real client) to a loopback-only extra listener added to the
+# SAME web server:
 #   - websites that are not behind Cloudflare answer there as usual;
 #   - the camouflage domain answers there (new grey subdomain or such a site);
 #   - websites behind Cloudflare only get a meaningless self-signed certificate,
@@ -26,12 +32,11 @@ SBM_REALITY_ORIGIN_CADDY_SERVICE="${SBM_REALITY_ORIGIN_CADDY_SERVICE:-${SBM_REAL
 SBM_REALITY_ORIGIN_REDIRECT_SERVICE="${SBM_REALITY_ORIGIN_REDIRECT_SERVICE:-${SBM_REALITY_ORIGIN_TOOL}-reality-redirect.service}"
 SBM_REALITY_ORIGIN_DNS_MARK="${SBM_REALITY_ORIGIN_DNS_MARK:-sb-manager:}"
 SBM_REALITY_ORIGIN_RANGES_URL="${SBM_REALITY_ORIGIN_RANGES_URL:-https://www.cloudflare.com}"
-# PROXY protocol version sent to the fallback listener. sing-box cannot send
-# one to the REALITY handshake target, so websites see 127.0.0.1 as the
-# client of connections that came through the node (xm sends version 2).
-SBM_REALITY_ORIGIN_XVER="${SBM_REALITY_ORIGIN_XVER:-0}"
+# SBM_REALITY_ORIGIN_XVER, the PROXY protocol version sent to the fallback
+# listener (0 = none), depends on the core and is set in lib/common.sh.
 
 reality_origin_enabled() { jq -e '.reality_origin.enabled==true' "${1:-$SBM_STATE}" >/dev/null 2>&1; }
+
 reality_origin_attach_mode() { jq -e '.reality_origin.mode=="attach"' "${1:-$SBM_STATE}" >/dev/null 2>&1; }
 
 reality_origin_validate_state() {
@@ -141,14 +146,13 @@ reality_origin_fetch_ranges() {
   done
 }
 
-
 # PORT: the node; FALLBACK: the web server's REALITY listener (0 = none).
 reality_origin_render_nft() {
   local port=$1 interfaces=$2 dir=$3 fallback=${4:-0} table=$SBM_REALITY_ORIGIN_TABLE v4 v6 ifset drop=''
   v4=$(paste -sd, "$dir/ipv4.txt") && v6=$(paste -sd, "$dir/ipv6.txt") || return 1
   [[ -n "$v4" && -n "$v6" ]] || { log_error 'Cloudflare 地址段缓存缺失。'; return 1; }
   ifset=$(jq -r 'map("\"" + . + "\"") | join(", ")' <<<"$interfaces") || return 1
-  # The fallback listener binds every address; only sing-box on loopback may use it.
+  # The fallback listener binds every address; only the proxy core on loopback may use it.
   (( fallback == 0 )) || drop="		tcp dport $fallback iifname != \"lo\" counter drop"
   cat <<EOF_NFT
 table inet $table
@@ -170,6 +174,7 @@ $drop
 }
 EOF_NFT
 }
+
 # The boot unit loads this file with nft directly (no manager lock needed).
 reality_origin_rules_file() { printf '%s/redirect.nft\n' "$SBM_REALITY_ORIGIN_ETC"; }
 
@@ -216,7 +221,6 @@ reality_origin_ufw_active() { command_exists ufw && ufw status 2>/dev/null | gre
 reality_origin_ufw_has() {
   ufw status 2>/dev/null | grep -Eq "^$1/tcp[[:space:]]+ALLOW[[:space:]]+Anywhere"
 }
-
 
 # Only the boot-time redirect is a unit of ours; the web server is the host's.
 reality_origin_write_services() {
@@ -287,7 +291,7 @@ reality_origin_cert_file() {
 reality_origin_tls_ready() {
   local domain=$1 port=$2 tries=${3:-90} attempt code
   local -a extra=()
-  # The fallback listener expects a PROXY header when one is sent (xm; Nginx then requires it).
+  # The fallback listener expects a PROXY header when one is sent (Nginx then requires it).
   [[ ${4:-} != proxy ]] || extra=(--haproxy-protocol)
   for ((attempt=0; attempt<tries; attempt++)); do
     code=$(curl --disable --noproxy '*' "${extra[@]}" --resolve "$domain:$port:127.0.0.1" --tlsv1.3 \
@@ -312,14 +316,15 @@ reality_origin_choose_node() {
   if [[ -n "$node" ]]; then printf '%s\n' "$node"; else state_unique_id vless-reality; fi
 }
 
-
 # ---------------------------------------------------------------------------
 # The host's web server
 
 reality_origin_py() {
   SBM_REALITY_TAG="${SBM_REALITY_ORIGIN_DNS_MARK%:}" python3 "$SBM_LIB/libexec/reality_attach.py" "$@"
 }
+
 reality_origin_journal() { printf '%s/journal\n' "$SBM_REALITY_ORIGIN_DIR"; }
+
 # Kept next to the site config so the web server's own user can read it.
 reality_origin_webdir() { printf '%s/%s-reality\n' "$(dirname "$1")" "$SBM_REALITY_ORIGIN_TOOL"; }
 
@@ -333,8 +338,11 @@ reality_origin_web_server() {
 }
 
 reality_origin_caddy_binary() { command -v caddy 2>/dev/null; }
+
 reality_origin_fallback_proxy() { (( SBM_REALITY_ORIGIN_XVER == 0 )) || echo proxy; }
+
 reality_origin_server() { jq -r '.reality_origin.server // "caddy"' "${1:-$SBM_STATE}"; }
+
 reality_origin_binary() { command -v "$1" 2>/dev/null || { log_error "找不到 $1 命令。"; return 1; }; }
 
 reality_origin_own_addresses() {
@@ -371,6 +379,7 @@ reality_origin_web_reload() {
   local server=${1:-caddy}
   openlist_web_reload "$server" || { log_error "$server 重新加载失败：$(service_logs "$server.service" 30 2>/dev/null | grep -iE 'error|emerg' | tail -n 1)"; return 1; }
 }
+
 reality_origin_caddy_reload() { reality_origin_web_reload caddy; }
 
 # Web server edits, one helper for both servers. Prints nothing on success.
@@ -452,6 +461,7 @@ reality_origin_scan_cli() {
 # Cloudflare zone the DNS token can edit (its record and certificate are
 # created by attach). [{value, label}]
 SBM_REALITY_ORIGIN_SUBDOMAIN="${SBM_REALITY_ORIGIN_SUBDOMAIN:-static}"
+
 reality_origin_choices() {
   local scan=$1 names name zone zones='' candidate response
   local -a out=()
@@ -485,39 +495,6 @@ reality_origin_choices() {
 
 # ---------------------------------------------------------------------------
 # Setup
-
-reality_origin_candidate() {
-  local id=$1 domain=$2 port=$3 fallback=$4 interfaces=$5 redirect=$6 ufw=$7 extra=$8 candidate=$9 node secret existing
-  existing=$(state_get_node "$id") || return 1
-  if [[ -n "$existing" ]]; then
-    if ! jq -e 'all([.xray.inbound,.xray.outbound,.singbox.inbound,.singbox.outbound][]; (. // {}|length)==0)' <<<"$existing" >/dev/null; then
-      log_error '所选节点含自定义入站或出站参数，请使用普通 VLESS 节点或新建入口。'; return 1
-    fi
-    node=$existing
-  else
-    node=$(jq -n --arg id "$id" --arg name "$domain" --arg at "$(now_iso)" '
-      {id:$id,name:$name,protocol:"vless",created_at:$at,users:[{id:"default",name:$name,enabled:true,created_at:$at}],
-       singbox:{inbound:{},outbound:{}}}') || return 1
-    secret=$(jq -n --arg uuid "$(random_uuid)" '{uuid:$uuid}') || return 1
-    state_write_user_secret "$id" default "$secret" || return 1
-  fi
-  if [[ ! -s "$(state_secret_path "$id")" ]] || ! jq -e '.reality_private_key and .reality_public_key and .reality_short_id' "$(state_secret_path "$id")" >/dev/null; then
-    secret=$(protocol_vless_generate_reality_secret) || return 1
-    state_write_secret "$id" "$secret" || return 1
-  fi
-  node=$(jq --arg domain "$domain" --argjson port "$port" --argjson hs "$fallback" --argjson xver "$SBM_REALITY_ORIGIN_XVER" '
-    .enabled=true | .listen="::" | .port=$port | .public_port=443 | .security="reality" | .flow="xtls-rprx-vision"
-    | .domain=$domain | .server_address=(if (.server_address // "")=="" then $domain else .server_address end)
-    | .handshake_server="127.0.0.1" | .handshake_port=$hs | .reality_xver=$xver | del(.reality_server_names)
-  ' <<<"$node") || return 1
-  jq --argjson node "$node" --arg domain "$domain" --argjson hs "$fallback" \
-    --argjson interfaces "$interfaces" --arg redirect "$redirect" --argjson ufw "$ufw" --argjson extra "$extra" '
-    .nodes=(.nodes|map(select(.id!=$node.id)))+[$node]
-    | .reality_origin=({enabled:true,node_id:$node.id,domain:$domain,handshake_port:$hs,
-        interfaces:$interfaces,redirect:$redirect,ufw:$ufw} + $extra)
-  ' "$SBM_STATE" >"$candidate" || return 1
-  state_normalize_v2_file "$candidate"
-}
 
 _reality_origin_setup() (
   set -Eeuo pipefail
@@ -624,6 +601,7 @@ _reality_origin_setup() (
     }
     _state_transaction_run reality-certificate _cert_prepare_node_domain "$domain" || return 1
   fi
+  ! declare -F _xray_install >/dev/null 2>&1 || [[ -x "$SBM_CORE_BIN" ]] || _xray_install || return 1
 
   mkdir -p "$SBM_REALITY_ORIGIN_DIR" && chmod 0755 "$SBM_REALITY_ORIGIN_DIR" || return 1
   rm -rf "$SBM_REALITY_ORIGIN_DIR/ranges" "$journal"
@@ -661,7 +639,14 @@ _reality_origin_setup() (
   complete=true
   log_ok "Reality 已与本机网站共用 443：节点 $id（本机端口 $port，对外 443），伪装域名 $domain"
   log_info "Cloudflare 来源的 443 照常进网站；其他来源进 Reality，未认证的连接交给 $server（127.0.0.1:$fallback）。"
-  [[ "$direct" == '[]' ]] || log_info "直连本机的网站照常访问（经回落入口；sing-box 不传访客 IP，网站日志里这部分访客显示为 127.0.0.1）：$(jq -r 'join("、")' <<<"$direct")"
+  if [[ "$direct" != '[]' ]]; then
+    # Without a PROXY header the websites cannot see who came through the node.
+    if (( SBM_REALITY_ORIGIN_XVER == 0 )); then
+      log_info "直连本机的网站照常访问（经回落入口；$SBM_CORE_LABEL 不传访客 IP，网站日志里这部分访客显示为 127.0.0.1）：$(jq -r 'join("、")' <<<"$direct")"
+    else
+      log_info "直连本机的网站照常访问（经回落入口，保留访客真实 IP）：$(jq -r 'join("、")' <<<"$direct")"
+    fi
+  fi
   [[ "$deny" == '[]' ]] || log_info "其他网站在回落入口不出示证书，直连探测看不出它们在本机：$(jq -r 'join("、")' <<<"$deny")"
   log_info "节点分享：$tool share $id"
   [[ "$ufw" != true ]] || log_info "UFW 已放行 $port/tcp（只接受 443 重定向过来的连接，直连仍被丢弃）；以后整理防火墙时请保留。"
@@ -765,6 +750,7 @@ _reality_origin_resync() (
   rm -f "$candidate"
   log_ok "已重新接入：直连网站 $(jq -r 'if length==0 then "无" else join("、") end' <<<"$direct")"
 )
+
 reality_origin_resync() { require_root; with_lock _reality_origin_resync; }
 
 # Maintenance: refresh the Cloudflare ranges and the site scan about daily and
@@ -784,6 +770,7 @@ _reality_origin_maintain() {
   fi
   reality_origin_table_loaded || reality_origin_apply_from "$SBM_STATE"
 }
+
 reality_origin_maintain() { with_lock _reality_origin_maintain; }
 
 # "severity<TAB>code<TAB>message" lines for health and status.

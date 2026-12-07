@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 SBM_SUBSTORE_DIR="${SBM_SUBSTORE_DIR:-$SBM_VAR/substore}"
@@ -7,7 +8,7 @@ SBM_SUBSTORE_SERVICE="${SBM_SUBSTORE_SERVICE:-sb-substore.service}"
 SBM_SUBSTORE_NODE="${SBM_SUBSTORE_NODE:-/usr/bin/node}"
 
 substore_validate_state() {
-  jq -e '(.substore // {enabled:false,port:3001,version:"",frontend_version:""}) |
+  jq -e --argjson default_port "$SBM_SUBSTORE_DEFAULT_PORT" '(.substore // {enabled:false,port:$default_port,version:"",frontend_version:""}) |
     (.enabled|type=="boolean") and (.port|type=="number" and floor==. and .>=1024 and .<=65535) and
     (.version|type=="string" and test("^[0-9A-Za-z._-]*$")) and (.frontend_version|type=="string" and test("^[0-9A-Za-z._-]*$"))' "$1" >/dev/null
 }
@@ -108,7 +109,7 @@ substore_health() {
 
 substore_reconcile() {
   local start=${1:-1} enabled port
-  enabled=$(jq -r '.substore.enabled // false' "$SBM_STATE"); port=$(jq -r '.substore.port // 3001' "$SBM_STATE")
+  enabled=$(jq -r '.substore.enabled // false' "$SBM_STATE"); port=$(jq -r --argjson default_port "$SBM_SUBSTORE_DEFAULT_PORT" '.substore.port // $default_port' "$SBM_STATE")
   if [[ "$enabled" == false ]]; then
     if [[ "$SBM_SKIP_INIT" != 1 && "$start" == 1 ]] && service_exists "$SBM_SUBSTORE_SERVICE"; then
       service_disable "$SBM_SUBSTORE_SERVICE" && service_stop "$SBM_SUBSTORE_SERVICE" || return 1
@@ -185,7 +186,7 @@ _substore_install_candidate() {
 }
 
 substore_install() {
-  local version=${1:-latest} frontend=${2:-latest} port=${3:-3001} stage backend_meta frontend_meta rc=0
+  local version=${1:-latest} frontend=${2:-latest} port=${3:-$SBM_SUBSTORE_DEFAULT_PORT} stage backend_meta frontend_meta rc=0
   [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && (( port >= 1024 && port <= 65535 )) || usage_die 'Sub-Store 端口必须为 1024–65535。'
   dependency_require_feature substore || return 1
   stage=$(mktemp -d "$SBM_RUN/substore-download.XXXXXX") || return 1
@@ -394,7 +395,7 @@ _substore_sync() {
 substore_cli() {
   local action=${1:-status} version=latest frontend=latest port path
   (($# == 0)) || shift
-  port=$(jq -r '.substore.port // 3001' "$SBM_STATE")
+  port=$(jq -r --argjson default_port "$SBM_SUBSTORE_DEFAULT_PORT" '.substore.port // $default_port' "$SBM_STATE")
   [[ ${SBM_DRY_RUN:-0} == 0 ]] || usage_die 'Sub-Store 命令不接受 --dry-run。'
   case "$action" in
     install|update)
@@ -405,7 +406,7 @@ substore_cli() {
       done
       substore_install "$version" "$frontend" "$port";;
     enable|disable) [[ $# == 0 ]] || usage_die '参数过多'; [[ "$action" == enable ]] && action=true || action=false; with_lock _substore_transaction _substore_enable "$action";;
-    status) [[ $# == 0 || ( $# == 1 && "$1" == --json ) ]] || usage_die '用法：sb substore status [--json]'; jq '.substore // {enabled:false,port:3001,version:"",frontend_version:""}' "$SBM_STATE";;
+    status) [[ $# == 0 || ( $# == 1 && "$1" == --json ) ]] || usage_die '用法：sb substore status [--json]'; jq --argjson default_port "$SBM_SUBSTORE_DEFAULT_PORT" '.substore // {enabled:false,port:$default_port,version:"",frontend_version:""}' "$SBM_STATE";;
     access) [[ $# == 0 ]] || usage_die '参数过多'; path=$(substore_access_path) || return 1; printf '前端：http://127.0.0.1:%s/\n后端：http://127.0.0.1:%s%s\n' "$port" "$port" "$path";;
     backup) [[ $# == 1 ]] || usage_die '用法：sb substore backup FILE'; with_lock _substore_backup "$1";;
     restore) [[ $# == 1 ]] || usage_die '用法：sb substore restore FILE'; substore_restore "$1";;

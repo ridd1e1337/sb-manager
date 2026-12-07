@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 SBM_MAINTENANCE_DIR="${SBM_MAINTENANCE_DIR:-$SBM_VAR/maintenance}"
@@ -37,7 +38,7 @@ EOF_JOURNAL
   else rm -f "$temporary"; fi
   for unit in "$SBM_SERVICE" "$SBM_OPENLIST_SERVICE" "$SBM_TUNNEL_SERVICE" "$SBM_NGINX_STREAM_SERVICE" \
     "$SBM_SUBSCRIPTION_SERVICE" "${SBM_SUBSTORE_SERVICE:-sb-substore.service}" "$SBM_TRAFFIC_SERVICE" \
-    "$SBM_HEALTH_SERVICE" sb-core-update.service sb-manager-update.service sb-acme-renew.service \
+    "$SBM_HEALTH_SERVICE" sb-core-update.service "$SBM_MANAGER_UPDATE_UNIT.service" sb-acme-renew.service \
     sb-quick-tunnel-refresh.service sb-traffic-sync.service sb-maintenance.service; do
     file="$SBM_SYSTEMD_DIR/$unit"
     [[ -f "$file" && ! -L "$file" ]] || continue
@@ -85,7 +86,7 @@ _maintenance_run() {
   if maintenance_safe_cache_root; then
     while IFS= read -r -d '' path; do
       name=${path##*/}
-      case "$name" in caddy-build.*|caddy-download.*|sing-box.*|openlist.*|acme.*|cloudflared.*|backup.*|restore.*) rm -rf -- "$path" || return 1;; esac
+      case "$name" in caddy-build.*|caddy-download.*|sing-box.*|xray.*|openlist.*|acme.*|cloudflared.*|backup.*|restore.*) rm -rf -- "$path" || return 1;; esac
     done < <(find "$SBM_CACHE" -mindepth 1 -maxdepth 1 -mmin +1380 -print0)
   fi
   if [[ -d "$SBM_DOWNLOAD_TMP" && ! -L "$SBM_DOWNLOAD_TMP" ]]; then
@@ -178,6 +179,7 @@ _maintenance_run() {
   if declare -F export_prune_orphans >/dev/null 2>&1; then export_prune_orphans || return 1; fi
   if declare -F core_prune_cached_versions >/dev/null 2>&1; then core_prune_cached_versions || return 1; fi
   if declare -F cloudflared_prune_cached_versions >/dev/null 2>&1; then cloudflared_prune_cached_versions || return 1; fi
+  if declare -F xray_prune_versions >/dev/null 2>&1; then xray_prune_versions || return 1; fi
   now_iso >"$SBM_MAINTENANCE_DIR/last-run"
 }
 
@@ -191,6 +193,7 @@ maintenance_run() (
   exec 8>"$SBM_RUN/setup.lock"
   flock -n 8 || { log_info '安装正在运行，本轮清理跳过。'; return 0; }
   if declare -F render_cache_prune >/dev/null 2>&1; then render_cache_prune; fi
+  if declare -F vless_cache_prune >/dev/null 2>&1; then vless_cache_prune; fi
   with_lock _maintenance_run || return $?
   if declare -F public_ip_auto_check >/dev/null 2>&1; then public_ip_auto_check || true; fi
   if declare -F reality_origin_maintain >/dev/null 2>&1; then reality_origin_maintain || true; fi

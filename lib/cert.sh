@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 source "$SBM_LIB/lib/cloudflare_dns.sh"
@@ -105,18 +106,21 @@ cert_provider_id() {
     *) return 1;;
   esac
 }
+
 cert_provider_label() {
   case "$1" in
     dns_cf) printf 'Cloudflare\n';; dns_ali) printf '阿里云\n';;
     dns_dp) printf '腾讯云 DNSPod\n';; dns_namesilo) printf 'NameSilo\n';; *) printf '%s\n' "$1";;
   esac
 }
+
 cert_provider_vars() {
   case "$1" in
     dns_cf) printf 'CF_Token\n';; dns_ali) printf 'Ali_Key Ali_Secret\n';;
     dns_dp) printf 'DP_Id DP_Key\n';; dns_namesilo) printf 'Namesilo_Key\n';;
   esac
 }
+
 cert_current_provider() { jq -r '.settings.acme_dns_provider // "dns_cf"' "$SBM_STATE"; }
 
 # sb cert setup PROVIDER --email EMAIL [--stdin] [VAR=VALUE ...]
@@ -164,6 +168,7 @@ _cert_setup() {
   log_ok "$(cert_provider_label "$provider") DNS-01 凭据已保存（不会回显）。"
   [[ "$provider" == dns_cf ]] || log_info '提示：这个服务商只用于证书验证；节点域名的 A/AAAA 记录需要你自己指向本机。'
 }
+
 cert_setup() { with_state_transaction cert-provider _cert_setup "$@"; }
 
 # Load the credentials of the configured provider into the environment.
@@ -213,6 +218,7 @@ _cert_setup_cloudflare() {
   rm -f "$candidate"
   log_ok "Cloudflare DNS-01 凭据已保存（不会在面板中回显）。"
 }
+
 cert_setup_cloudflare() { with_state_transaction cert-provider _cert_setup_cloudflare "$@"; }
 
 cert_load_cloudflare_env() {
@@ -255,6 +261,7 @@ _cert_prepare_node_domain() {
   _cert_issue "$domain" "$email" "$zone" || return 1
   cert_usable "$domain"
 }
+
 cert_prepare_node_domain() { with_state_transaction cert-node-domain _cert_prepare_node_domain "$@"; }
 
 cert_hook() {
@@ -282,6 +289,10 @@ cert_hook() {
   fi
   if declare -F openlist_cert_reload >/dev/null 2>&1; then openlist_cert_reload "$domain" || return 1; fi
   if declare -F reality_origin_cert_reload >/dev/null 2>&1; then reality_origin_cert_reload "$domain" || return 1; fi
+  if declare -F xray_service_reconcile >/dev/null 2>&1 && [[ "$SBM_SKIP_INIT" != 1 ]] && service_active "$SBM_XRAY_SERVICE" \
+    && jq -e --arg domain "$domain" '.settings.vless_engine=="xray" and any(.nodes[]?; .enabled and .protocol=="vless" and .security=="tls" and .domain==$domain)' "$SBM_STATE" >/dev/null; then
+    xray_service_reconcile || return 1
+  fi
 }
 
 _cert_record_state() {
@@ -321,6 +332,7 @@ _cert_issue() {
   _cert_record_state "$domain" || return $?
   log_ok "证书已部署：$dir"
 }
+
 cert_issue() { with_state_transaction cert-issue _cert_issue "$@"; }
 
 # The fingerprint of a deployed certificate, empty when it is missing.
@@ -352,6 +364,7 @@ _cert_renew() {
     cert_hook "$d" || return 1
   done < <(jq -r '.certificates[].domain' "$SBM_STATE")
 }
+
 cert_renew() {
   local rc=0
   with_state_transaction cert-renew _cert_renew "$@" || rc=$?
@@ -384,6 +397,7 @@ _cert_delete() {
   rm -rf -- "$SBM_ACME_CERT_HOME/${domain}_ecc" "$SBM_CERTS/$domain"
   log_ok "已删除证书并停止续签：$domain（Cloudflare 上的 DNS 记录未改动）"
 }
+
 cert_delete() { require_root; _cert_delete_check "$1" || return 1; with_state_transaction cert-delete _cert_delete "$@"; }
 
 acme_update() {

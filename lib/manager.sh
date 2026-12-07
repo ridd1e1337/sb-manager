@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
+
+# The functions and settings that depend on the proxy core are kept apart, in
+# a file each repository writes for itself.
+# shellcheck source=/dev/null
+source "${BASH_SOURCE[0]%.sh}_engine.sh"
 
 manager_update_lock() {
   require_command flock
@@ -77,13 +83,13 @@ manager_auto_reconcile() {
   [[ ${NO_START:-0} != 1 ]] || start=0
   [[ ${SBM_SKIP_INIT:-0} != 1 ]] || return 0
   backend=$(init_system) || return 1
-  unit="$SBM_SYSTEMD_DIR/sb-manager-update.service"
-  timer="$SBM_SYSTEMD_DIR/sb-manager-update.timer"
-  job="$SBM_PERIODIC_DIR/15min/sb-manager-update"
+  unit="$SBM_SYSTEMD_DIR/$SBM_MANAGER_UPDATE_UNIT.service"
+  timer="$SBM_SYSTEMD_DIR/$SBM_MANAGER_UPDATE_UNIT.timer"
+  job="$SBM_PERIODIC_DIR/15min/$SBM_MANAGER_UPDATE_UNIT"
   if ! manager_auto_enabled; then
     if [[ "$backend" == systemd && -f "$timer" ]]; then
       # Disabling future activations must not kill an installer in progress.
-      systemctl disable --now sb-manager-update.timer || return 1
+      systemctl disable --now "$SBM_MANAGER_UPDATE_UNIT.timer" || return 1
     fi
     rm -f "$unit" "$timer" "$job" || return 1
     [[ "$backend" != systemd ]] || service_reload_manager || return 1
@@ -121,7 +127,7 @@ EOF_TIMER
       chmod 0644 "$unit" "$timer" || return 1
       rm -f "$job" || return 1
       service_reload_manager || return 1
-      [[ "$start" != 1 ]] || systemctl enable --now sb-manager-update.timer || return 1
+      [[ "$start" != 1 ]] || systemctl enable --now "$SBM_MANAGER_UPDATE_UNIT.timer" || return 1
       ;;
     openrc)
       mkdir -p "$(dirname "$job")" || return 1
@@ -169,8 +175,8 @@ manager_auto_status() {
   time=$(manager_auto_time) || return 1
   backend=$(init_system 2>/dev/null || true)
   case "$backend" in
-    systemd) if systemctl is-active --quiet sb-manager-update.timer; then scheduler=active; fi;;
-    openrc) if [[ -x "$SBM_PERIODIC_DIR/15min/sb-manager-update" ]] && service_active crond; then scheduler=active; fi;;
+    systemd) if systemctl is-active --quiet "$SBM_MANAGER_UPDATE_UNIT.timer"; then scheduler=active; fi;;
+    openrc) if [[ -x "$SBM_PERIODIC_DIR/15min/$SBM_MANAGER_UPDATE_UNIT" ]] && service_active crond; then scheduler=active; fi;;
   esac
   [[ ! -f "$SBM_VAR/updates/manager.json" ]] || record=$(jq . "$SBM_VAR/updates/manager.json") || return 1
   if [[ ${1:-0} == 1 ]]; then
@@ -196,49 +202,6 @@ manager_auto_record() {
   fi
   chmod 0600 "$tmp" && mv -f "$tmp" "$SBM_VAR/updates/manager.json" || { rm -f "$tmp"; return 1; }
 }
-
-manager_auto_run() (
-  require_root
-  require_command jq
-  [[ ${SBM_DRY_RUN:-0} != 1 ]] || usage_die '自动更新执行不支持 --dry-run；可使用 sb update --check。'
-  local scheduled=${1:-0} day started slot hour minute last='' rc=0
-  manager_auto_enabled || { [[ "$scheduled" == 1 ]] || log_info '自动更新已关闭；立即手动更新可运行 sb update。'; exit 0; }
-  manager_update_lock || { log_info '已有脚本更新正在运行，本次跳过。'; exit 0; }
-  manager_auto_enabled || exit 0
-  day=$(date +%F)
-  if [[ "$scheduled" == 1 ]]; then
-    slot=$(jq -er '.settings.manager_update_minute | select(type=="number" and floor==. and .>=0 and .<180)' "$SBM_STATE") || exit 1
-    hour=$(date +%H); minute=$(date +%M)
-    (( 10#$hour * 60 + 10#$minute >= 180 + slot )) || exit 0
-    [[ ! -f "$SBM_VAR/updates/manager.json" ]] || last=$(jq -r '.day // ""' "$SBM_VAR/updates/manager.json") || exit 1
-    [[ "$last" != "$day" ]] || exit 0
-  fi
-  mkdir -p "$SBM_VAR/updates" || exit 1
-  chmod 0700 "$SBM_VAR/updates" || exit 1
-  started=$(now_iso)
-  # Persist the attempt before downloading: a failure or interruption is not
-  # retried every 15 minutes. An operator can explicitly run it again.
-  manager_auto_record "$day" "$started" started null || exit 1
-  if [[ -f "$SBM_VAR/updates/manager.log" ]]; then
-    mv -f "$SBM_VAR/updates/manager.log" "$SBM_VAR/updates/manager.previous.log" || exit 1
-  fi
-  umask 077
-  printf '%s 自动更新管理脚本与受管 Caddy\n' "$started" >"$SBM_VAR/updates/manager.log" || exit 1
-  log_info "正在更新脚本与受管 Caddy，详情：$SBM_VAR/updates/manager.log"
-  if _manager_update_components 1 >>"$SBM_VAR/updates/manager.log" 2>&1; then
-    manager_auto_record "$day" "$started" success 0 || exit 1
-    log_ok "脚本与受管 Caddy 更新完成，管理器版本：$(cat "$SBM_LIB/VERSION")。"
-  else
-    rc=$?
-    manager_auto_record "$day" "$started" failed "$rc" || exit 1
-    log_error "自动更新未全部完成，详情：$SBM_VAR/updates/manager.log"
-  fi
-  # Outbound subscriptions refresh daily; a failure keeps the previous set.
-  if jq -e '(.routing.subscriptions // [])|length>0' "$SBM_STATE" >/dev/null 2>&1; then
-    "$SBM_BIN_DIR/sb" outbound sub refresh >>"$SBM_VAR/updates/manager.log" 2>&1 || log_warn '出站订阅刷新失败，继续使用原节点。'
-  fi
-  exit "$rc"
-)
 
 manager_update_cli() {
   if [[ ${1:-} != auto ]]; then manager_update "$@"; return $?; fi
@@ -304,7 +267,9 @@ _manager_update() (
   fi
   printf '可更新至 commit：%s\n' "$latest"
   (( ! check_only )) || { printf '执行 sb update 更新脚本；当前核心和节点将保留。\n'; exit 0; }
-  [[ -x "$SBM_SING_BOX_BIN" ]] || die '未找到已安装核心；请重新运行安装器。'
+  # xray-manager: bin/xray may be missing after an update by alpha.17 or older;
+  # setup relinks the newest downloaded core in that case.
+  [[ -x "$SBM_CORE_BIN" ]] || compgen -G "$SBM_CORE_DIR/xray/*/xray" >/dev/null || die '未找到已安装核心；请重新运行安装器。'
   if [[ "$automatic" == 1 ]] && ! manager_auto_enabled; then
     log_info '自动更新已关闭，本次不安装。'; exit 0
   fi

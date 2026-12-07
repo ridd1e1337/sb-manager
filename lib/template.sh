@@ -66,6 +66,7 @@ node_add_from_defaults() {
   node_add "${args[@]}"
 }
 
+# 3x-ui "clone inbound": same settings, new ID/port, fresh credentials.
 node_clone() {
   local src=${1:?用法：sb node clone SRC_ID NEW_ID [--port N] [--name NAME] [--domain DOMAIN]} id=${2:?缺少新节点 ID} node port
   shift 2

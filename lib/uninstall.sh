@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Shared with xraymanager: edit this file in the sbmanager repository only, then run ./sync-shared.sh.
 # shellcheck shell=bash
 
 remove_manager_owned_link() {
@@ -109,7 +110,7 @@ uninstall_manager() {
     service_disable "$SBM_TRAFFIC_SERVICE" || true
     service_stop "$SBM_TRAFFIC_SERVICE" || true
     if [[ "$backend" == systemd ]]; then
-      systemctl disable --now sb-manager-update.timer sb-core-update.timer sb-acme-renew.timer sb-quick-tunnel-refresh.timer sb-traffic-sync.timer sb-health-check.timer >/dev/null 2>&1 || true
+      systemctl disable --now "$SBM_MANAGER_UPDATE_UNIT.timer" sb-core-update.timer sb-acme-renew.timer sb-quick-tunnel-refresh.timer sb-traffic-sync.timer sb-health-check.timer >/dev/null 2>&1 || true
       systemctl disable --now sb-maintenance.timer >/dev/null 2>&1 || true
       systemctl reset-failed "$SBM_SERVICE" "$SBM_OPENLIST_SERVICE" "$SBM_TUNNEL_SERVICE" "$SBM_NGINX_STREAM_SERVICE" "$SBM_TRAFFIC_SERVICE" >/dev/null 2>&1 || true
     fi
@@ -124,8 +125,8 @@ uninstall_manager() {
     "$SBM_SYSTEMD_DIR/$SBM_NGINX_STREAM_SERVICE" \
     "$SBM_SYSTEMD_DIR/sb-core-update.service" \
     "$SBM_SYSTEMD_DIR/sb-core-update.timer" \
-    "$SBM_SYSTEMD_DIR/sb-manager-update.service" \
-    "$SBM_SYSTEMD_DIR/sb-manager-update.timer" \
+    "$SBM_SYSTEMD_DIR/$SBM_MANAGER_UPDATE_UNIT.service" \
+    "$SBM_SYSTEMD_DIR/$SBM_MANAGER_UPDATE_UNIT.timer" \
     "$SBM_SYSTEMD_DIR/sb-acme-renew.service" \
     "$SBM_SYSTEMD_DIR/sb-acme-renew.timer" \
     "$SBM_SYSTEMD_DIR/sb-quick-tunnel-refresh.service" \
@@ -139,7 +140,7 @@ uninstall_manager() {
     "$SBM_SYSTEMD_DIR/sb-health-check.timer" \
     "$SBM_SYSTEMD_DIR/sb-maintenance.service" \
     "$SBM_SYSTEMD_DIR/sb-maintenance.timer" \
-    "$SBM_OPENRC_DIR/sb-sing-box" \
+    "$SBM_OPENRC_DIR/${SBM_SERVICE%.service}" \
     "$SBM_OPENRC_DIR/sb-openlist" \
     "$SBM_OPENRC_DIR/sb-cloudflared" \
     "$SBM_OPENRC_DIR/$(service_native_name "$SBM_NGINX_STREAM_SERVICE")" \
@@ -151,13 +152,13 @@ uninstall_manager() {
     "$SBM_PERIODIC_DIR/15min/sb-quick-tunnel-refresh" \
     "$SBM_PERIODIC_DIR/15min/sb-traffic-sync" \
     "$SBM_PERIODIC_DIR/15min/sb-health-check" \
-    "$SBM_PERIODIC_DIR/15min/sb-manager-update" \
+    "$SBM_PERIODIC_DIR/15min/$SBM_MANAGER_UPDATE_UNIT" \
     "$SBM_PERIODIC_DIR/15min/sb-maintenance" \
     "$SBM_JOURNAL_CONFIG" \
     "$SBM_LOGROTATE_FILE"
   service_reload_manager || true
 
-  remove_manager_owned_link "$SBM_SING_BOX_BIN"
+  remove_manager_owned_link "$SBM_CORE_BIN"
   remove_manager_owned_link "$SBM_OPENLIST_BIN"
   remove_manager_owned_link "$SBM_CLOUDFLARED_BIN"
   remove_manager_owned_link "$SBM_BIN_DIR/sb"

@@ -26,7 +26,7 @@ tools_reality_check() {
   if (( ok )); then log_ok "$domain 适合作为 REALITY 目标。"; else log_error "$domain 不适合作为 REALITY 目标。"; return 1; fi
 }
 
-# SHA-256 of a certificate: a PEM file or HOST[:PORT].
+# SHA-256 of a certificate for --pinned-cert-sha256: a PEM file or HOST[:PORT].
 tools_cert_hash() {
   local target=${1:?用法：sb tools cert-hash FILE|HOST[:PORT]} host port
   if [[ -r "$target" ]]; then

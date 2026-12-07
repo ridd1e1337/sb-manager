@@ -28,7 +28,7 @@ esac
 [[ -e "$DST/.git" && -f "$DST/xm" ]] || { echo "没有找到 xraymanager 的源码检出目录：$DST" >&2; exit 1; }
 DST=$(cd -- "$DST" && pwd)
 
-rename_product() { sed -E 's/sb-manager/xray-manager/g; s/\bsb\b/xm/g' "$1"; }
+rename_product() { LC_ALL=C sed -E 's/sb-manager/xray-manager/g; s/\bsb\b/xm/g' "$1"; }
 
 changed=0
 tmp=$(mktemp)
