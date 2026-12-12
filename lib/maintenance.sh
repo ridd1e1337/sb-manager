@@ -207,6 +207,8 @@ maintenance_reconcile() {
       cat >"$unit" <<EOF_SERVICE
 [Unit]
 Description=Bound sb-manager temporary cache and logs
+After=network-online.target
+Wants=network-online.target
 [Service]
 Type=oneshot
 UMask=0077
@@ -217,9 +219,9 @@ EOF_SERVICE
 [Unit]
 Description=Maintain sb-manager cache and one-day log retention
 [Timer]
-OnBootSec=5min
+OnBootSec=30s
 OnUnitActiveSec=15min
-AccuracySec=1min
+AccuracySec=1s
 Persistent=true
 [Install]
 WantedBy=timers.target
