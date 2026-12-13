@@ -35,6 +35,7 @@
   }
  ],
  "common": [
+  "substore_sync",
   "address",
   "public_port",
   "__id",
@@ -43,6 +44,20 @@
   "tags"
  ],
  "fields": {
+  "substore_sync": {
+   "label": "同步到 Sub-Store",
+   "kind": "radio",
+   "group": "basic",
+   "flag": "--substore-sync",
+   "from": "substore_sync",
+   "required": true,
+   "value": "on",
+   "options": [
+    {"value": "on", "label": "开启"},
+    {"value": "off", "label": "关闭"}
+   ],
+   "note": "仅作落地时可关闭。此入站的所有用户将从中心订阅移除，仍可手动分享。"
+  },
   "enable": {
    "label": "启用",
    "kind": "switch",

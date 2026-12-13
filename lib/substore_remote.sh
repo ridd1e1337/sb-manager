@@ -31,8 +31,14 @@ substore_remote_api() {
 
 _substore_remote_links() {
   local out=$1
-  export_substore_links "$out" >/dev/null 2>&1 || return 1
-  [[ -s "$out" ]] || { log_error '本机没有可推送的节点链接（没有启用的节点？）。'; return 1; }
+  export_substore_links "$out" remote >/dev/null 2>&1 || return 1
+  # An intentional opt-out must also remove the last previously published link.
+  # Keep the empty-export guard for failed exports of eligible nodes.
+  [[ -s "$out" ]] && return 0
+  jq -e 'any(.nodes[]?; .substore_sync=="off") and
+    (any(.nodes[]?; .enabled and .substore_sync!="off" and
+      .protocol!="direct" and .protocol!="tunnel" and any(.users[]?; .enabled)) | not)' "$SBM_STATE" >/dev/null ||
+    { log_error '本机没有可推送的节点链接（没有启用的节点？）。'; return 1; }
 }
 
 # Cheap fingerprint of everything a share link depends on (node definitions,
@@ -57,7 +63,7 @@ substore_remote_push() {
   links=$(mktemp "$SBM_RUN/substore-push.XXXXXX") || return 1
   body="$links.json"
   _substore_remote_links "$links" || { rm -f "$links"; return 1; }
-  local count; count=$(grep -c '' "$links")
+  local count; count=$(wc -l <"$links")
   local rc=0
   response=$(substore_remote_api GET "/api/sub/$(jq -rn --arg n "$name" '$n|@uri')" 2>/dev/null) || rc=$?
   # curl 22 = HTTP error (the source does not exist yet); anything else is a

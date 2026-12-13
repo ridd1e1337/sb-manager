@@ -113,7 +113,9 @@ export_substore_links() {
       # port forwards have no client at all: nothing is missing from the subscription
       [[ $(jq -r '.protocol' <<<"$node") =~ ^(direct|tunnel)$ ]] || printf '%s\t%s\t%s\n' "$id" "$user_id" "${reason:-分享链接无法表达这个节点}" >>"$excluded"
     fi
-  done < <(jq -r '.nodes[]? | select(.enabled==true) | . as $n | .users[] | select(.enabled==true) | [$n.id, .id, ($n|tojson)] | join("\u001f")' "$SBM_STATE")
+  done < <(jq -r --arg scope "${2:-local}" '.nodes[]? | select(.enabled==true)
+    | select($scope!="remote" or .substore_sync!="off")
+    | . as $n | .users[] | select(.enabled==true) | [$n.id, .id, ($n|tojson)] | join("\u001f")' "$SBM_STATE")
   chmod 0600 "$tmp" "$excluded"
   mv "$tmp" "$output"
   mv "$excluded" "$(dirname "$output")/substore.excluded"

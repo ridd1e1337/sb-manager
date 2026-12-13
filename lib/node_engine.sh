@@ -77,7 +77,9 @@ node_list_json() {
     [.nodes[]
     | select($tag=="" or (.metadata.tags | index($tag)) != null)
     | select($region=="" or .metadata.region==$region)
-    | if .enabled and ($ex[.id] // null)!=null then .substore_excluded=$ex[.id] else . end]
+    | .substore_sync //= "on"
+    | if .substore_sync=="off" then .substore_excluded="已关闭此入站的中心 Sub-Store 同步"
+      elif .enabled and ($ex[.id] // null)!=null then .substore_excluded=$ex[.id] else . end]
     | map(
         # Private keys stay on the machine: a listing shows that they exist, not what they are.
         (if (.singbox.inbound.tls.ech.key // null)!=null then .singbox.inbound.tls.ech.key=["<redacted>"] else . end)
@@ -89,7 +91,7 @@ _node_add() {
   local type=$1; shift
   local cred_uuid='' cred_password='' cred_short_id=''
   local id='' name='' port='' domain='' address='' address_supplied=0 address_source=auto path='' method='2022-blake3-aes-256-gcm' network='tcp' mux=true enabled=true obfs='' obfs_host='' obfs_min_packet_size=512 obfs_max_packet_size=1200 disable_chrome_parrot=false bbr_profile='' brutal_debug=false masquerade='' security='tls' flow='auto' handshake_server='' handshake_port=443 congestion_control='cubic' strict_mode=true wildcard_sni='off' snell_version=5 snell_mode=default realm_id='' realm_ip_version=0 realm_port_mapping=false inbound_json='{}' outbound_json='{}'
-  local remark='' region='' purpose='' line='' tags='' proxy_listen='127.0.0.1' proxy_listen_supplied=0 vless_listen='::'
+  local substore_sync=on remark='' region='' purpose='' line='' tags='' proxy_listen='127.0.0.1' proxy_listen_supplied=0 vless_listen='::'
   local security_supplied=0 up_mbps=100 down_mbps=100 direct_target='' direct_mode=direct network_supplied=0 ech_name='' public_port=''
   while (($#)); do
     case "$1" in
@@ -114,6 +116,10 @@ _node_add() {
       --realm-id) realm_id=${2:?}; shift 2;; --realm-ip-version) realm_ip_version=${2:?}; shift 2;; --realm-port-mapping) realm_port_mapping=true; shift;;
       --sing-box-inbound-json|--inbound-json) inbound_json=$(node_json_argument "${2:?}"); node_validate_json_object 'sing-box inbound JSON' "$inbound_json"; node_reject_redacted "$inbound_json"; shift 2;;
       --sing-box-outbound-json|--outbound-json) outbound_json=$(node_json_argument "${2:?}"); node_validate_json_object 'sing-box outbound JSON' "$outbound_json"; shift 2;;
+      --substore-sync)
+        substore_sync=${2-}
+        [[ "$substore_sync" == on || "$substore_sync" == off ]] || die '--substore-sync 只接受 on 或 off'
+        shift 2;;
       --remark) [[ $# -ge 2 ]] || die '缺少备注'; remark=$2; shift 2;; --region) [[ $# -ge 2 ]] || die '缺少地区'; region=$2; shift 2;; --purpose) [[ $# -ge 2 ]] || die '缺少用途'; purpose=$2; shift 2;; --line) [[ $# -ge 2 ]] || die '缺少线路'; line=$2; shift 2;; --tags) [[ $# -ge 2 ]] || die '缺少标签'; tags=$2; shift 2;;
       *) die "未知参数：$1";;
     esac
@@ -360,8 +366,9 @@ _node_add() {
       node=$(jq -n --arg id "$id" --arg name "$name" --argjson port "$port" --arg address "$address" --argjson snell_version "$snell_version" --arg snell_mode "$snell_mode" --arg obfs_mode "$snell_obfs_mode" --arg obfs_host "$snell_obfs_host" --arg now "$created_at" --argjson enabled "$enabled" '{id:$id,name:$name,protocol:"snell",enabled:$enabled,listen:"::",port:$port,server_address:$address,snell_version:$snell_version,snell_mode:$snell_mode,obfs_mode:$obfs_mode,obfs_host:$obfs_host,created_at:$now,users:[{id:"default",name:$name,enabled:true,created_at:$now}]}')
       ;;
   esac
-  node=$(jq --arg remark "$remark" --arg region "$region" --arg purpose "$purpose" --arg line "$line" --arg tags "$tags" '
+  node=$(jq --arg sync "$substore_sync" --arg remark "$remark" --arg region "$region" --arg purpose "$purpose" --arg line "$line" --arg tags "$tags" '
     .traffic={configured:false,enabled:false,quota_bytes:null,quota_mode:"total",reset_day:1,upload_rate_bps:null,download_rate_bps:null}
+    | .substore_sync=$sync
     | .metadata={remark:$remark,region:$region,purpose:$purpose,line:$line,tags:($tags | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length>0)) | unique)}
   ' <<<"$node")
   [[ -z "$public_port" ]] || node=$(node_public_port_patch "$node" "$public_port") || return 1
@@ -472,6 +479,11 @@ _node_set() {
       *) value=${2-}; shift 2;;
     esac
     case "$key" in
+      --substore-sync)
+        [[ "$value" == on || "$value" == off ]] || { rm -f "$candidate"; die '--substore-sync 只接受 on 或 off'; }
+        tmp=$(mktemp "$SBM_RUN/edit.XXXXXX")
+        jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|.substore_sync)=$v' "$candidate" >"$tmp" &&
+          mv "$tmp" "$candidate" || { rm -f "$tmp" "$candidate"; return 1; };;
       --name) tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|.name)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
       --port) validate_port "$value" || die "无效端口：$value"; tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --argjson v "$value" '(.nodes[]|select(.id==$id)|.port)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
       --public-port) node=$(jq --arg id "$id" '.nodes[]|select(.id==$id)' "$candidate") && node=$(node_public_port_patch "$node" "$value") || { rm -f "$candidate"; return 1; }

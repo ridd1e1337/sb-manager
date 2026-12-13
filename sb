@@ -215,6 +215,7 @@ sb_help_full() {
   sb uninstall [--purge] [--yes]
 
 节点添加常用参数：
+  --substore-sync on|off    是否同步到中心 Sub-Store（默认 on，也可用 node set 修改）
   --id ID --name NAME --port PORT --public-port PORT --domain DOMAIN --address HOST
   --uuid UUID --password PASSWORD --short-id HEX   指定首个用户的凭据 / Reality Short ID（默认自动生成）
   TLS:   没有可用证书时自动创建 Cloudflare DNS only 记录并签发证书。
