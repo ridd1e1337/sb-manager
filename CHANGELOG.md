@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.148
+
+- 新增 `sb tunnel auto <节点> <域名>`：用已保存的 Cloudflare API Token 自动建隧道、配置回源和 DNS，不用再打开 Cloudflare 控制台；Token 需加「账户 → Cloudflare Tunnel → 编辑」。停用隧道或删节点时自动清理。菜单「CF Tunnel」第 3 项改为一键固定隧道，其后各项顺延。
+- 删除正在走隧道的节点时一并停止 cloudflared。
+
 ## 0.1.0-alpha.147
 
 - 面板功能页的文字精简：标题去掉括号里的补充（「Reality 偷自己」「TLS 节点共用 443」），说明缩成一行，其余细节放进 `help`，由面板在需要时展开。

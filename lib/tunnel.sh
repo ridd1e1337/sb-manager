@@ -173,7 +173,7 @@ _tunnel_update_state() {
   local mode=$1 id=$2 domain=${3:-} address=${4:-} candidate
   candidate=$(state_candidate)
   jq --arg mode "$mode" --arg id "$id" --arg domain "$domain" --arg address "$address" '
-    .tunnel.mode=$mode | .tunnel.node_id=$id |
+    .tunnel.mode=$mode | .tunnel.node_id=$id | del(.tunnel.auto) |
     .tunnel.domain=(if $domain=="" then null else $domain end) |
     .tunnel.client_address=(if $address=="" then null else $address end) |
     (.nodes[]|select(.id==$id)|.domain)=$domain |
@@ -214,6 +214,7 @@ _tunnel_setup_fixed() {
   [[ -n "$token" ]] || prompt_secret token 'Cloudflare Tunnel Token'
   [[ -n "$token" ]] || die 'Tunnel Token 不能为空。'
   [[ -n "$address" ]] || address=$domain
+  tunnel_auto_cleanup
   tmp=$(mktemp "$SBM_SECRETS/.cloudflared-token.XXXXXX")
   printf '%s\n' "$token" >"$tmp"
   chmod 0640 "$tmp"
@@ -230,10 +231,108 @@ _tunnel_setup_fixed() {
 }
 tunnel_setup_fixed() { with_state_transaction tunnel-fixed _tunnel_setup_fixed "$@"; }
 
+# The tunnel and the CNAME that "tunnel auto" made are recorded in
+# .tunnel.auto and removed again when the tunnel is replaced or stopped.
+# Failures only warn: the local change must not depend on Cloudflare.
+tunnel_auto_cleanup() {
+  local auto account zone tunnel_id domain
+  auto=$(jq -c '.tunnel.auto // empty' "$SBM_STATE" 2>/dev/null || true)
+  [[ -n "$auto" ]] || return 0
+  IFS=$'\t' read -r account zone tunnel_id < <(jq -r '[.account,.zone,.tunnel_id]|@tsv' <<<"$auto")
+  domain=$(jq -r '.tunnel.domain // ""' "$SBM_STATE")
+  [[ "$account" =~ ^[a-fA-F0-9]{32}$ && "$zone" =~ ^[a-fA-F0-9]{32}$ && "$tunnel_id" =~ ^[a-fA-F0-9-]{36}$ ]] || return 0
+  [[ -s "$SBM_CF_DNS_ENV" ]] || { log_warn "没有 Cloudflare API Token，隧道 $tunnel_id 和它的 DNS 记录请在 Cloudflare 控制台删除。"; return 0; }
+  ( cert_load_cloudflare_env && _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" ) ||
+    log_warn "未能删除 Cloudflare 上的隧道 $tunnel_id，请在控制台手动删除。"
+}
+
+_tunnel_auto_remote_delete() {
+  local account=$1 zone=$2 tunnel_id=$3 domain=$4 id rc=0
+  if [[ -n "$domain" ]]; then
+    while IFS= read -r id; do
+      [[ "$id" =~ ^[a-fA-F0-9]{32}$ ]] || continue
+      if cloudflare_dns_api DELETE "zones/$zone/dns_records/$id" >/dev/null 2>&1; then log_info "已删除 DNS：$domain CNAME"; else rc=1; fi
+    done < <(cloudflare_dns_records "$zone" "$domain" 2>/dev/null | jq -r --arg target "$tunnel_id.cfargotunnel.com" \
+      '.[] | select(.type=="CNAME" and .content==$target and ((.comment // "")|startswith("sb-manager:"))) | .id')
+  fi
+  # A tunnel with live connections cannot be deleted.
+  cloudflare_dns_api DELETE "accounts/$account/cfd_tunnel/$tunnel_id/connections" >/dev/null 2>&1 || true
+  if cloudflare_dns_api DELETE "accounts/$account/cfd_tunnel/$tunnel_id" >/dev/null 2>&1; then log_info "已删除 Cloudflare 隧道：$tunnel_id"; else rc=1; fi
+  return "$rc"
+}
+
+# One command instead of the Zero Trust console: create the tunnel, route the
+# hostname to this node and add the proxied CNAME with the saved API token.
+_tunnel_setup_auto() {
+  local id=$1 domain=$2 address=${3:-} node port zone account response tunnel_id token records payload candidate
+  cloudflared_require
+  node=$(require_vmess_node "$id"); port=$(jq -r '.port' <<<"$node")
+  validate_domain "$domain" || die "无效 Tunnel 域名：$domain"
+  [[ -n "$address" ]] || address=$domain
+  [[ -s "$SBM_CF_DNS_ENV" ]] || die '先保存 Cloudflare API Token：sb cert setup-cloudflare（权限：区域 DNS 编辑 + 账户 Cloudflare Tunnel 编辑）。'
+  cert_load_cloudflare_env
+  zone=$(cloudflare_dns_zone "$domain") || die "无法在 Cloudflare 找到 $domain 所在的区域。"
+  response=$(cloudflare_dns_api GET "zones/$zone") || die '无法读取 Cloudflare 区域信息。'
+  account=$(jq -r '.result.account.id // ""' <<<"$response")
+  [[ "$account" =~ ^[a-fA-F0-9]{32}$ ]] || die '无法确定 Cloudflare 账户。'
+  records=$(cloudflare_dns_records "$zone" "$domain") || die "无法读取 $domain 的 DNS 记录。"
+  # Only a CNAME left by an earlier run on this machine may be replaced.
+  jq -e --arg old "$(jq -r '.tunnel.auto.tunnel_id // "-"' "$SBM_STATE").cfargotunnel.com" \
+    'all(.[]; .type=="CNAME" and .content==$old and ((.comment // "")|startswith("sb-manager:")))' <<<"$records" >/dev/null ||
+    die "$domain 已有 DNS 记录；请换一个子域名，或先在 Cloudflare 删除原记录。"
+  tunnel_auto_cleanup
+  payload=$(jq -cn --arg name "sb-manager-$(hostname 2>/dev/null || echo host)-$id-$(random_hex 4)" '{name:$name,config_src:"cloudflare"}')
+  response=$(cloudflare_dns_api POST "accounts/$account/cfd_tunnel" "$payload" 2>/dev/null) ||
+    die '创建隧道失败。API Token 需要再加一项权限：账户 → Cloudflare Tunnel → 编辑。'
+  tunnel_id=$(jq -r '.result.id // ""' <<<"$response"); token=$(jq -r '.result.token // ""' <<<"$response")
+  [[ "$tunnel_id" =~ ^[a-fA-F0-9-]{36}$ ]] || die 'Cloudflare 没有返回隧道 ID。'
+  _tunnel_auto_finish "$account" "$zone" "$tunnel_id" "$domain" "$port" "$token" || {
+    _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" || true
+    die '隧道配置未完成，已撤销本次在 Cloudflare 上的改动。'
+  }
+  quick_refresh_disable
+  _tunnel_update_state fixed "$id" "$domain" "$address" || { _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" || true; return 1; }
+  candidate=$(state_candidate)
+  jq --arg account "$account" --arg zone "$zone" --arg tunnel "$tunnel_id" \
+    '.tunnel.auto={account:$account,zone:$zone,tunnel_id:$tunnel}' "$SBM_STATE" >"$candidate"
+  if ! apply_candidate_state "$candidate" tunnel-auto; then
+    rm -f "$candidate"; _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" || true; return 1
+  fi
+  rm -f "$candidate"
+  write_tunnel_unit fixed "$id"
+  if [[ "$SBM_SKIP_INIT" != 1 ]] && ! tunnel_start_enabled; then
+    _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" || true
+    die 'cloudflared 未能启动，已撤销本次在 Cloudflare 上的改动。'
+  fi
+  log_ok "隧道已就绪：$domain → 本机节点 $id（DNS 生效通常在一分钟内）。"
+}
+tunnel_setup_auto() { with_state_transaction tunnel-auto _tunnel_setup_auto "$@"; }
+
+_tunnel_auto_finish() {
+  local account=$1 zone=$2 tunnel_id=$3 domain=$4 port=$5 token=$6 response payload tmp
+  if [[ -z "$token" ]]; then
+    response=$(cloudflare_dns_api GET "accounts/$account/cfd_tunnel/$tunnel_id/token") || return 1
+    token=$(jq -r '.result // "" | strings' <<<"$response")
+  fi
+  [[ "$token" =~ ^[A-Za-z0-9_=+/-]{20,}$ ]] || { log_error 'Cloudflare 没有返回隧道令牌。'; return 1; }
+  payload=$(jq -cn --arg host "$domain" --arg service "http://127.0.0.1:$port" \
+    '{config:{ingress:[{hostname:$host,service:$service},{service:"http_status:404"}]}}') || return 1
+  cloudflare_dns_api PUT "accounts/$account/cfd_tunnel/$tunnel_id/configurations" "$payload" >/dev/null || return 1
+  payload=$(jq -cn --arg name "$domain" --arg content "$tunnel_id.cfargotunnel.com" \
+    '{type:"CNAME",name:$name,content:$content,ttl:1,proxied:true,comment:"sb-manager:tunnel"}') || return 1
+  cloudflare_dns_api POST "zones/$zone/dns_records" "$payload" >/dev/null || return 1
+  tmp=$(mktemp "$SBM_SECRETS/.cloudflared-token.XXXXXX") || return 1
+  printf '%s\n' "$token" >"$tmp"
+  chmod 0640 "$tmp"
+  set_group_if_exists "$SBM_SERVICE_USER" "$tmp"
+  mv "$tmp" "$SBM_TUNNEL_TOKEN_FILE"
+}
+
 _tunnel_setup_quick() {
   local id=$1 domain='' i
   cloudflared_require
   require_vmess_node "$id" >/dev/null
+  tunnel_auto_cleanup
   _tunnel_update_state quick "$id" '' ''
   write_tunnel_unit quick "$id"
   write_quick_refresh_schedule
@@ -294,6 +393,7 @@ _tunnel_stop() {
     "$SBM_OPENRC_DIR/$(service_native_name "$SBM_TUNNEL_SERVICE")" \
     "$SBM_QUICK_REFRESH_PERIODIC"
   service_reload_manager || true
+  tunnel_auto_cleanup
   candidate=$(state_candidate)
   jq '
     . as $root |

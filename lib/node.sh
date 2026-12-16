@@ -141,6 +141,8 @@ node_disable() { with_state_transaction node-disable _node_set_enabled "$1" fals
 _node_delete() {
   local id=$1 candidate
   state_node_exists "$id" || die "节点不存在：$id"
+  local had_tunnel=0
+  if [[ $(jq -r '.tunnel.node_id // ""' "$SBM_STATE") == "$id" ]]; then had_tunnel=1; tunnel_auto_cleanup; fi
   candidate=$(state_candidate)
   jq --arg id "$id" '.nodes |= map(select(.id!=$id))
     | .nginx_stream.routes |= map(select(.node_id!=$id))
@@ -150,6 +152,8 @@ _node_delete() {
   rm -f "$candidate" "$(state_secret_path "$id")"
   rm -rf -- "$(state_user_secret_dir "$id")"
   rm -rf -- "$SBM_EXPORTS/nodes/$id"
+  # The tunnel pointed at this node only; do not leave cloudflared running.
+  [[ "$had_tunnel" != 1 ]] || tunnel_reconcile_after_rollback || true
   log_ok "已删除节点：$id"
 }
 

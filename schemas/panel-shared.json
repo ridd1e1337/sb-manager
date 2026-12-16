@@ -287,7 +287,7 @@
   "tunnel/Cloudflare Tunnel": {
    "title": "Cloudflare Tunnel",
    "note": "让 VMess-WS-CF 节点经 Cloudflare 对外服务，本机不用开端口。",
-   "help": "临时隧道不用域名，但地址会变；固定隧道使用您自己的域名。需要先安装下方的 cloudflared。",
+   "help": "一键固定隧道用「TLS 证书」里保存的 Cloudflare API Token（需含 DNS 编辑和 Cloudflare Tunnel 编辑）自动完成；临时隧道不用域名，但地址会变。需要先安装下方的 cloudflared。",
    "status": {
     "cmd": [
      "tunnel",
@@ -340,13 +340,63 @@
    },
    "actions": [
     {
+     "label": "一键固定隧道",
+     "args": [
+      "tunnel",
+      "auto",
+      "{node}",
+      "{domain}",
+      "{client_address?}"
+     ],
+     "fields": [
+      {
+       "key": "node",
+       "label": "节点",
+       "kind": "select",
+       "source": {
+        "key": "node",
+        "label": "节点",
+        "cmd": [
+         "node",
+         "list",
+         "--json"
+        ],
+        "value": "id",
+        "text": "name",
+        "filter": {
+         "protocol": [
+          "vmess-ws-cf"
+         ]
+        }
+       },
+       "required": true
+      },
+      {
+       "key": "domain",
+       "label": "隧道域名",
+       "kind": "text",
+       "required": true,
+       "placeholder": "node.example.com",
+       "note": "Cloudflare 上还没有记录的子域名"
+      },
+      {
+       "key": "client_address",
+       "label": "客户端连接地址",
+       "kind": "text",
+       "placeholder": "留空与域名相同",
+       "note": "可填优选域名或 IP"
+      }
+     ],
+     "confirm": "用已保存的 Cloudflare API Token 自动创建隧道和 DNS 记录，会替换当前的隧道设置。只支持 VMess-WS-CF 节点。",
+     "primary": true
+    },
+    {
      "label": "开启临时隧道",
      "args": [
       "tunnel",
       "quick",
       "{node}"
      ],
-     "primary": true,
      "fields": [
       {
        "key": "node",
@@ -374,7 +424,7 @@
      "confirm": "为这个节点开启 trycloudflare.com 临时隧道，会替换当前的隧道设置。只支持 VMess-WS-CF 节点。"
     },
     {
-     "label": "开启固定隧道",
+     "label": "手动绑定固定隧道",
      "args": [
       "tunnel",
       "fixed",

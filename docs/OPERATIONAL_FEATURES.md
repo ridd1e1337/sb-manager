@@ -456,6 +456,10 @@ sb traffic group remove family
 
 面板：“流量统计、配额与限速 → 多节点共享配额”。
 
+## Cloudflare Tunnel 一键固定隧道
+
+`sb tunnel auto <NODE_ID> <DOMAIN> [CLIENT_ADDRESS]` 用 `sb cert setup-cloudflare` 保存的 API Token 建隧道、把域名指到节点端口、添加开橙云的 CNAME 并启动 cloudflared。Token 需要「区域 → DNS → 编辑」和「账户 → Cloudflare Tunnel → 编辑」。域名已有 DNS 记录时拒绝。停用隧道、换成其他隧道模式或删除节点时，它建的隧道和 CNAME 一并删除；所建资源记在状态的 `tunnel.auto`（`account`、`zone`、`tunnel_id`）。
+
 ## Cloudflare Tunnel 多域名与路径
 
 使用本地管理的命名 Tunnel UUID 和 credentials JSON。凭据可通过 Cloudflared

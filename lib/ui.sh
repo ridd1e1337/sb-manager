@@ -511,15 +511,16 @@ ui_tunnel_menu() {
   local c id=${1:-} domain address
   printf 'CF Tunnel（Cloudflare 隧道）：通过 Cloudflare 域名访问本机 VMess-WebSocket 或 HTTP 服务。\n'
   printf '固定隧道需要 Cloudflare 账号和域名；Quick Tunnel 使用临时域名，重启后可能变化。\n'
-  printf '1. 查看 CF Tunnel 连接状态\n2. 安装/更新隧道程序 cloudflared\n3. 绑定固定隧道\n4. 创建临时隧道\n5. 更新临时隧道域名\n6. 更换 Cloudflare 隧道令牌\n7. 停止 CF Tunnel 服务\n8. 配置多域名/路径转发到本机 HTTP 服务\n0. 返回\n'
-  ui_menu_choice c '选择操作' 8
+  printf '1. 查看 CF Tunnel 连接状态\n2. 安装/更新隧道程序 cloudflared\n3. 一键固定隧道（自动建隧道和 DNS）\n4. 手动绑定固定隧道（粘贴 Tunnel Token）\n5. 创建临时隧道\n6. 更新临时隧道域名\n7. 更换 Cloudflare 隧道令牌\n8. 停止 CF Tunnel 服务\n9. 配置多域名/路径转发到本机 HTTP 服务\n0. 返回\n'
+  ui_menu_choice c '选择操作' 9
   case "$c" in
     1) tunnel_status;;
     2) cloudflared_install;;
-    3) [[ -n "$id" ]] || ui_select_node id || { ui_cancel; return $?; }; prompt_value domain 'Cloudflare 隧道公网域名' ''; prompt_value address '客户端连接地址（域名或 IP）' "$domain"; tunnel_setup_fixed "$id" "$domain" '' "$address";;
-    4) [[ -n "$id" ]] || ui_select_node id || { ui_cancel; return $?; }; tunnel_setup_quick "$id";;
-    5) tunnel_refresh_quick;; 6) tunnel_set_token;; 7) confirm '停止 CF Tunnel？' N && tunnel_stop;;
-    8) ui_open_submenu ui_tunnel_routes_menu;;
+    3) [[ -n "$id" ]] || ui_select_node id || { ui_cancel; return $?; }; prompt_value domain '隧道域名（Cloudflare 上还没有记录的子域名）' ''; prompt_value address '客户端连接地址（域名或 IP）' "$domain"; tunnel_setup_auto "$id" "$domain" "$address";;
+    4) [[ -n "$id" ]] || ui_select_node id || { ui_cancel; return $?; }; prompt_value domain 'Cloudflare 隧道公网域名' ''; prompt_value address '客户端连接地址（域名或 IP）' "$domain"; tunnel_setup_fixed "$id" "$domain" '' "$address";;
+    5) [[ -n "$id" ]] || ui_select_node id || { ui_cancel; return $?; }; tunnel_setup_quick "$id";;
+    6) tunnel_refresh_quick;; 7) tunnel_set_token;; 8) confirm '停止 CF Tunnel？' N && tunnel_stop;;
+    9) ui_open_submenu ui_tunnel_routes_menu;;
   esac
 }
 
