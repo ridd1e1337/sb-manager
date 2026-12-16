@@ -9,7 +9,8 @@
    "sections": [
     {
      "title": "节点用户",
-     "note": "每个用户有独立的凭据和分享链接。可在编辑入站时关闭「同步到 Sub-Store」，对该入站的所有用户生效。",
+     "note": "每个用户有独立的凭据和分享链接。",
+     "help": "编辑入站时关闭「同步到 Sub-Store」，对该入站的所有用户生效。",
      "context": {
       "key": "node",
       "label": "节点",
@@ -218,7 +219,7 @@
    "sections": [
     {
      "title": "节点流量",
-     "note": "按节点统计本周期流量；设置额度后用完自动停止该节点，到重置日恢复。",
+     "note": "按节点统计本期流量；设了额度，用完自动停，到重置日恢复。",
      "table": {
       "cmd": [
        "traffic",
@@ -353,7 +354,7 @@
    "sections": [
     {
      "title": "出站",
-     "note": "节点流量默认直接从本机出去；添加出站后可以让部分流量走 WARP 或其他落地。",
+     "note": "默认从本机直接出去；加了出站，可以让部分流量走 WARP 或其他落地。",
      "table": {
       "cmd": [
        "routing",
@@ -575,7 +576,8 @@
     },
     {
      "title": "分流规则",
-     "note": "从上到下匹配，第一条命中的规则决定出口；都不匹配时走默认出口。",
+     "note": "从上到下匹配，先命中的规则决定出口。",
+     "help": "都不匹配时走默认出口。",
      "status": {
       "cmd": [
        "routing",
@@ -817,11 +819,12 @@
    "label": "网站与端口",
    "sections": [
     {
-     "shared": "web/Reality 偷自己（用本机网站伪装）"
+     "shared": "web/Reality 偷自己"
     },
     {
-     "title": "TLS 节点共用 443（Reality 不需要）",
-     "note": "给 VLESS-TLS、Trojan、VMess-WS-TLS 这类自带证书的节点用：按客户端访问的域名（SNI）把 443 分给各个节点，也可以和本机 Nginx 网站一起用。Reality 节点不需要这个，请用下面的「Reality 偷自己」。",
+     "title": "TLS 节点共用 443",
+     "note": "让几个带证书的节点（和本机网站）共用 443 端口。",
+     "help": "给 VLESS-TLS、Trojan、VMess-WS-TLS 这类自带证书的节点用：按客户端访问的域名（SNI）把 443 分给各个节点，也可以和本机 Nginx 网站一起用。Reality 节点不需要这个，请用「Reality 偷自己」。",
      "status": {
       "cmd": [
        "mux",
@@ -1164,7 +1167,14 @@
        },
        {
         "label": "状态",
-        "path": "components.sing_box.state"
+        "path": "components.sing_box.state",
+        "map": {
+         "running": "运行中",
+         "stopped": "已停止",
+         "standby": "未运行（没有节点）",
+         "not_installed": "未安装",
+         "test": "不接管服务"
+        }
        },
        {
         "label": "待切换版本",
@@ -1298,6 +1308,7 @@
       },
       {
        "label": "查看日志",
+       "menu": false,
        "args": [
         "logs",
         "all",
