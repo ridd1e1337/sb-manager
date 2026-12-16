@@ -161,7 +161,7 @@
         "type": "object", "required": ["name", "protocol", "defaults"], "additionalProperties": true,
         "properties": {
           "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,47}$"},
-          "protocol": {"enum": ["vmess-ws-cf", "shadowsocks", "anytls", "hysteria2", "trojan", "tuic", "vless", "naive", "shadowtls", "snell", "socks", "http", "mixed"]},
+          "protocol": {"enum": ["vmess-ws-cf", "vless-ws-cf", "vless-xhttp-cf", "shadowsocks", "anytls", "hysteria2", "trojan", "tuic", "vless", "naive", "shadowtls", "snell", "socks", "http", "mixed"]},
           "defaults": {"type": "object"}
         }
       }
@@ -176,7 +176,7 @@
         "properties": {
           "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,47}$"},
           "name": {"type": "string"},
-          "protocol": {"enum": ["vmess-ws-cf", "shadowsocks", "anytls", "hysteria2", "trojan", "tuic", "vless", "naive", "shadowtls", "snell", "socks", "http", "mixed"]},
+          "protocol": {"enum": ["vmess-ws-cf", "vless-ws-cf", "vless-xhttp-cf", "shadowsocks", "anytls", "hysteria2", "trojan", "tuic", "vless", "naive", "shadowtls", "snell", "socks", "http", "mixed"]},
           "enabled": {"type": "boolean"},
           "listen": {"type": "string", "minLength": 1},
           "port": {"type": "integer", "minimum": 1, "maximum": 65535},

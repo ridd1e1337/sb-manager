@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.149
+
+- 新增节点类型 `vless-ws-cf`（VLESS + WebSocket，经 Cloudflare Tunnel 或 CDN）：`sb node add vless-ws-cf`，用法与 `vmess-ws-cf` 相同，可直接用 `sb tunnel auto`。`schemas/node-form.json` 同步新增该类型。
+
 ## 0.1.0-alpha.148
 
 - 新增 `sb tunnel auto <节点> <域名>`：用已保存的 Cloudflare API Token 自动建隧道、配置回源和 DNS，不用再打开 Cloudflare 控制台；Token 需加「账户 → Cloudflare Tunnel → 编辑」。停用隧道或删节点时自动清理。菜单「CF Tunnel」第 3 项改为一键固定隧道，其后各项顺延。

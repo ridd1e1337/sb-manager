@@ -286,7 +286,7 @@
   },
   "tunnel/Cloudflare Tunnel": {
    "title": "Cloudflare Tunnel",
-   "note": "让 VMess-WS-CF 节点经 Cloudflare 对外服务，本机不用开端口。",
+   "note": "让 Cloudflare 节点（VMess / VLESS）经 Cloudflare 对外服务，本机不用开端口。",
    "help": "一键固定隧道用「TLS 证书」里保存的 Cloudflare API Token（需含 DNS 编辑和 Cloudflare Tunnel 编辑）自动完成；临时隧道不用域名，但地址会变。需要先安装下方的 cloudflared。",
    "status": {
     "cmd": [
@@ -365,7 +365,9 @@
         "text": "name",
         "filter": {
          "protocol": [
-          "vmess-ws-cf"
+          "vmess-ws-cf",
+          "vless-ws-cf",
+          "vless-xhttp-cf"
          ]
         }
        },
@@ -387,7 +389,7 @@
        "note": "可填优选域名或 IP"
       }
      ],
-     "confirm": "用已保存的 Cloudflare API Token 自动创建隧道和 DNS 记录，会替换当前的隧道设置。只支持 VMess-WS-CF 节点。",
+     "confirm": "用已保存的 Cloudflare API Token 自动创建隧道和 DNS 记录，会替换当前的隧道设置。只支持 Cloudflare 节点（VMess / VLESS）。",
      "primary": true
     },
     {
@@ -414,14 +416,16 @@
         "text": "name",
         "filter": {
          "protocol": [
-          "vmess-ws-cf"
+          "vmess-ws-cf",
+          "vless-ws-cf",
+          "vless-xhttp-cf"
          ]
         }
        },
        "required": true
       }
      ],
-     "confirm": "为这个节点开启 trycloudflare.com 临时隧道，会替换当前的隧道设置。只支持 VMess-WS-CF 节点。"
+     "confirm": "为这个节点开启 trycloudflare.com 临时隧道，会替换当前的隧道设置。只支持 Cloudflare 节点（VMess / VLESS）。"
     },
     {
      "label": "手动绑定固定隧道",
@@ -450,7 +454,9 @@
         "text": "name",
         "filter": {
          "protocol": [
-          "vmess-ws-cf"
+          "vmess-ws-cf",
+          "vless-ws-cf",
+          "vless-xhttp-cf"
          ]
         }
        },
@@ -479,7 +485,7 @@
        "note": "可填优选域名或 IP"
       }
      ],
-     "confirm": "会替换当前的隧道设置。完成后还要在 Cloudflare 隧道里把这个域名指向输出中提示的本机地址。只支持 VMess-WS-CF 节点。"
+     "confirm": "会替换当前的隧道设置。完成后还要在 Cloudflare 隧道里把这个域名指向输出中提示的本机地址。只支持 Cloudflare 节点（VMess / VLESS）。"
     },
     {
      "label": "刷新临时域名",

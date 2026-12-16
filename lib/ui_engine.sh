@@ -161,9 +161,17 @@ ui_add_node() {
     '9. ShadowTLS v3' \
     '10. Snell v5/v6' \
     '11. SOCKS5 / HTTP / mixed 认证代理' \
+    '12. VLESS + WebSocket + Cloudflare Tunnel' \
     '0. 返回'
-  ui_menu_choice choice '选择协议' 11
+  ui_menu_choice choice '选择协议' 12
   case "$choice" in
+    12)
+      prompt_value name '节点名称' 'VLESS WS Cloudflare'; prompt_value domain '固定 Tunnel 域名（Quick Tunnel 可留空）' ''; prompt_value address '客户端连接地址' "$(ui_client_address_default "$domain")"
+      local args=(vless-ws-cf --name "$name")
+      [[ -n "$domain" ]] && args+=(--domain "$domain")
+      [[ -n "$address" ]] && args+=(--address "$address")
+      ui_add_node_and_deliver "${args[@]}"
+      ;;
     1)
       prompt_value name '节点名称' 'VMess WS Cloudflare'; prompt_value domain '固定 Tunnel 域名（Quick Tunnel 可留空）' ''; prompt_value address '客户端连接地址' "$(ui_client_address_default "$domain")"
       local args=(vmess --name "$name")

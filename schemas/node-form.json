@@ -2252,6 +2252,27 @@
    "id_prefix": "vmess"
   },
   {
+   "type": "vless-ws-cf",
+   "label": "VLESS + WS（Cloudflare）",
+   "note": "VLESS + WebSocket，配合 Cloudflare CDN 或 Tunnel 使用。",
+   "fields": [
+    "enable",
+    "name",
+    {
+     "key": "port",
+     "auto": true
+    },
+    "total",
+    "reset_day",
+    "expiry",
+    "uuid",
+    "ws_path",
+    "cf_domain"
+   ],
+   "state": "vless-ws-cf",
+   "id_prefix": "vless-cf"
+  },
+  {
    "type": "socks",
    "label": "SOCKS",
    "fields": [

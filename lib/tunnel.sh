@@ -59,7 +59,7 @@ quick_refresh_disable() {
 require_vmess_node() {
   local id=$1 node
   node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
-  [[ $(jq -r '.protocol' <<<"$node") == vmess-ws-cf ]] || die 'Cloudflare Tunnel 仅用于 VMess-WS-CF 节点。'
+  [[ $(jq -r '.protocol' <<<"$node") == *-cf ]] || die 'Cloudflare Tunnel 仅用于 VMess / VLESS 的 Cloudflare 节点。'
   printf '%s\n' "$node"
 }
 

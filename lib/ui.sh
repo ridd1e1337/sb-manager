@@ -428,7 +428,7 @@ ui_node_finish_menu() {
   if [[ $(jq -r '.protocol' <<<"$node") == snell ]]; then printf '1. 再次显示 Surge 原生配置\n'
   else printf '1. 再次显示节点分享链接和二维码\n'; fi
   printf '2. 生成动态订阅地址\n3. 管理这个节点\n4. VPS 运维：查看防火墙与协议端口\n'
-  if [[ $(jq -r '.protocol' <<<"$node") == vmess-ws-cf ]]; then printf '5. 为这个节点配置 Cloudflare Tunnel\n'; max_choice=5; fi
+  if [[ $(jq -r '.protocol' <<<"$node") == *-cf ]]; then printf '5. 为这个节点配置 Cloudflare Tunnel\n'; max_choice=5; fi
   printf '0. 返回主菜单\n'
   ui_menu_choice choice '下一步' "$max_choice"
   case "$choice" in
@@ -437,7 +437,7 @@ ui_node_finish_menu() {
     3) ui_open_submenu ui_manage_nodes "$id";;
     4) ui_open_submenu ui_firewall_menu;;
     5)
-      if [[ $(jq -r '.protocol' <<<"$node") == vmess-ws-cf ]]; then ui_open_submenu ui_tunnel_menu "$id"
+      if [[ $(jq -r '.protocol' <<<"$node") == *-cf ]]; then ui_open_submenu ui_tunnel_menu "$id"
       else log_error '当前节点不使用 Cloudflare Tunnel。'; fi;;
   esac
 }
@@ -449,7 +449,7 @@ ui_add_node_and_deliver() {
   node_add "$type" --id "$id" "$@"
   node=$(state_get_node "$id")
   printf '\n节点已创建：%s（%s）\n' "$(jq -r '.name' <<<"$node")" "$id"
-  if [[ $(jq -r '.protocol' <<<"$node") == vmess-ws-cf ]]; then
+  if [[ $(jq -r '.protocol' <<<"$node") == *-cf ]]; then
     printf '下一步请在 Cloudflare Tunnel 菜单关联这个节点，再获取公网分享链接。\n'
   else
     public_node=$(nginx_stream_public_node "$node")

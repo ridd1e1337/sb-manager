@@ -278,7 +278,7 @@ state_validate_schema() {
       type == "object"
       and (.id | string and test("^[a-z0-9][a-z0-9._-]{0,47}$"))
       and (.name | nonempty and (explode | all(.[]; . >= 32 and . != 127)))
-      and (.protocol | IN("vmess-ws-cf", "shadowsocks", "anytls", "hysteria2", "trojan", "tuic", "vless", "naive", "shadowtls", "snell", "socks", "http", "mixed", "vmess", "hysteria", "direct"))
+      and (.protocol | IN("vmess-ws-cf", "vless-ws-cf", "shadowsocks", "anytls", "hysteria2", "trojan", "tuic", "vless", "naive", "shadowtls", "snell", "socks", "http", "mixed", "vmess", "hysteria", "direct"))
       and (.enabled | type == "boolean")
       and (.listen | nonempty)
       and (.port | port)
@@ -296,7 +296,7 @@ state_validate_schema() {
       and (.tags | type == "array" and length <= 32)
       and all(.tags[]; type == "string" and length > 0 and length <= 48 and test("^[^,[:cntrl:]]+$"));
     def node_protocol:
-      if .protocol == "vmess-ws-cf" then
+      if (.protocol | endswith("-ws-cf")) then
         (.listen == "127.0.0.1")
         and (.ws_path | nonempty and startswith("/"))
         and (.domain | string)

@@ -7,7 +7,7 @@ node_transport_kinds() {
   local node=$1 protocol network
   protocol=$(jq -r '.protocol' <<<"$node")
   case "$protocol" in
-    vmess-ws-cf|anytls|trojan|shadowtls|snell|http|socks|mixed) printf 'tcp\n' ;;
+    vmess-ws-cf|vless-ws-cf|anytls|trojan|shadowtls|snell|http|socks|mixed) printf 'tcp\n' ;;
     vless) printf 'tcp\n' ;;
     hysteria2|tuic|hysteria) printf 'udp\n' ;;
     vmess) printf 'tcp\n' ;;
@@ -89,11 +89,11 @@ validate_state_semantics() {
     ( .nodes[]? | . as $n |
       (if (.id|test("^[a-z0-9][a-z0-9._-]{0,47}$")|not) then ["E","节点 ID 不规范：\(.id)"]|tab else empty end),
       (if (.port|type)!="number" or .port<1 or .port>65535 then ["E","节点 \(.id) 的端口无效：\(.port)"]|tab else empty end),
-      (if (.protocol|IN("vmess-ws-cf","shadowsocks","anytls","hysteria2","trojan","tuic","vless","naive","shadowtls","snell","socks","http","mixed","vmess","hysteria","direct")|not)
+      (if (.protocol|IN("vmess-ws-cf","vless-ws-cf","shadowsocks","anytls","hysteria2","trojan","tuic","vless","naive","shadowtls","snell","socks","http","mixed","vmess","hysteria","direct")|not)
         then ["E","节点 \(.id) 使用未知协议：\(.protocol)"]|tab else empty end),
       ([.users[]?.id] | if length != (unique|length) then ["E","节点 \($n.id) 存在重复用户 ID。"]|tab else empty end),
       ( select(.enabled==true) |
-        (if .protocol!="vmess-ws-cf" then ["A",.id,(.server_address // "")]|tab else empty end),
+        (if (.protocol|endswith("-ws-cf")|not) then ["A",.id,(.server_address // "")]|tab else empty end),
         (if .protocol=="snell" then ["V","1.14.0-rc.1","Snell 需要 sing-box 1.14.0-rc.1 或更高版本核心。"]|tab else empty end),
         (if .protocol=="snell" and ((.snell_version // 5)==6) then ["V","1.14.0-rc.2","Snell v6 需要 sing-box 1.14.0-rc.2 或更高版本核心。"]|tab else empty end),
         (if .protocol=="hysteria2" and ((.obfs.type // "")=="gecko" or (.disable_chrome_parrot // false) or ((.bbr_profile // "")!="") or (.brutal_debug // false))
@@ -129,6 +129,7 @@ render_inbound_for_node() {
   protocol=$(jq -r '.protocol' <<<"$node")
   case "$protocol" in
     vmess-ws-cf) rendered=$(protocol_vmess_render "$node" "$credentials" "$node_secret") ;;
+    vless-ws-cf) rendered=$(protocol_vless_cf_render "$node" "$credentials") ;;
     shadowsocks) rendered=$(protocol_ss_render "$node" "$credentials" "$node_secret") ;;
     anytls) rendered=$(protocol_anytls_render "$node" "$credentials" "$node_secret") ;;
     hysteria2) rendered=$(protocol_hy2_render "$node" "$credentials" "$node_secret") ;;

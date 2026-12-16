@@ -88,7 +88,7 @@ nginx_stream_validate_state() {
       node_id=$(jq -r '.id' <<<"$node"); protocol=$(jq -r '.protocol' <<<"$node")
       if [[ -z ${seen_nodes[$node_id]+x} ]]; then
         case "$protocol" in
-          vmess-ws-cf|anytls|trojan|shadowtls|vless|shadowsocks|snell)
+          vmess-ws-cf|vless-ws-cf|anytls|trojan|shadowtls|vless|shadowsocks|snell)
             [[ $(jq -r '.port' <<<"$node") != "$port" ]] || { log_error "节点 $node_id 占用 TCP/SNI 公网端口 ${port}/TCP。"; return 1; }
             ;;
           naive)
