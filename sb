@@ -192,6 +192,7 @@ sb_help_full() {
   sb tunnel auto <NODE_ID> <DOMAIN> [CLIENT_ADDRESS]   用已保存的 Cloudflare API Token 自动建隧道和 DNS
   sb tunnel fixed <NODE_ID> <DOMAIN> [TOKEN] [CLIENT_ADDRESS]
   sb tunnel quick <NODE_ID>
+  sb tunnel nodes [--json]            能走隧道的节点
   sb tunnel refresh|set-token|status [--json]|stop
 
   sb settings show|refresh-ip|address <auto|HOST>|dns <optimistic|timeout> VALUE
@@ -525,6 +526,7 @@ main() {
         auto) tunnel_setup_auto "${3:?缺少节点 ID}" "${4:?缺少域名}" "${5:-}" ;;
         fixed) tunnel_setup_fixed "${3:?缺少节点 ID}" "${4:?缺少域名}" "${5:-}" "${6:-}" ;;
         quick) tunnel_setup_quick "${3:?缺少节点 ID}" ;;
+        nodes) if [[ ${3:-} == --json || ${SBM_OUTPUT_JSON:-0} == 1 ]]; then tunnel_nodes_json; else tunnel_nodes_json | jq -r '.[]|"\(.id)  \(.name)  \(.protocol)"'; fi ;;
         refresh) tunnel_refresh_quick ;;
         refresh-auto) tunnel_refresh_auto ;;
         set-token) tunnel_set_token "${3:-}" ;;

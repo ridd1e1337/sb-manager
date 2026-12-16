@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.150
+
+- 新增 `sb tunnel nodes [--json]`，列出能走 Cloudflare Tunnel 的节点；面板隧道页的节点下拉改用它。
+- 修复：`sb tunnel auto|quick|setup` 对不存在或不支持的节点会继续执行；现在直接报错退出。
+
 ## 0.1.0-alpha.149
 
 - 新增节点类型 `vless-ws-cf`（VLESS + WebSocket，经 Cloudflare Tunnel 或 CDN）：`sb node add vless-ws-cf`，用法与 `vmess-ws-cf` 相同，可直接用 `sb tunnel auto`。`schemas/node-form.json` 同步新增该类型。

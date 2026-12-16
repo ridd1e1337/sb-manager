@@ -18,6 +18,9 @@ node_ech_extension() {
     || { log_error '无法解析 sing-box 的 ECH 密钥输出。'; return 1; }
 }
 
+# Nodes a Cloudflare Tunnel can point at (see lib/tunnel.sh).
+tunnel_node_supported() { [[ $(jq -r '.protocol' <<<"$1") == *-cf ]]; }
+
 node_protocol_label() {
   case "$1" in
     vmess-ws-cf) printf 'VMess-WS-CF' ;;

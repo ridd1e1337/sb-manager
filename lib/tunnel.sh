@@ -59,14 +59,24 @@ quick_refresh_disable() {
 require_vmess_node() {
   local id=$1 node
   node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
-  [[ $(jq -r '.protocol' <<<"$node") == *-cf ]] || die 'Cloudflare Tunnel 仅用于 VMess / VLESS 的 Cloudflare 节点。'
+  tunnel_node_supported "$node" || die "节点 $id 不能走 Cloudflare Tunnel：只支持经 Cloudflare 的节点。"
   printf '%s\n' "$node"
+}
+
+# Nodes a tunnel can point at (tunnel_node_supported is defined per core).
+tunnel_nodes_json() {
+  local node out='[]'
+  while IFS= read -r node; do
+    tunnel_node_supported "$node" || continue
+    out=$(jq -c --argjson n "$node" '. + [$n|{id,name,protocol,enabled}]' <<<"$out")
+  done < <(jq -c '.nodes[]?' "$SBM_STATE")
+  printf '%s\n' "$out"
 }
 
 write_tunnel_unit() {
   local mode=$1 node_id=$2 node port unit token_path backend dependency start_post
   cloudflared_require
-  node=$(require_vmess_node "$node_id")
+  node=$(require_vmess_node "$node_id") || return 1
   port=$(jq -r '.port' <<<"$node")
   backend=$(effective_init_system)
   mkdir -p "$SBM_VAR/cloudflared-home" "$SBM_LOG_DIR"
@@ -172,12 +182,15 @@ EOF_POST
 _tunnel_update_state() {
   local mode=$1 id=$2 domain=${3:-} address=${4:-} candidate
   candidate=$(state_candidate)
+  # A node with .cloudflare (xm: VLESS behind Cloudflare) keeps the hostname
+  # in its ordinary domain / server_address fields.
   jq --arg mode "$mode" --arg id "$id" --arg domain "$domain" --arg address "$address" '
     .tunnel.mode=$mode | .tunnel.node_id=$id | del(.tunnel.auto) |
     .tunnel.domain=(if $domain=="" then null else $domain end) |
     .tunnel.client_address=(if $address=="" then null else $address end) |
-    (.nodes[]|select(.id==$id)|.domain)=$domain |
-    (.nodes[]|select(.id==$id)|.client_address)=(if $address=="" then $domain else $address end)
+    (.nodes[]|select(.id==$id)) |= (
+      if (.protocol|endswith("-cf")) then .domain=$domain | .client_address=(if $address=="" then $domain else $address end)
+      else .domain=$domain | .server_address=(if $address=="" then $domain else $address end) end)
   ' "$SBM_STATE" >"$candidate"
   if ! apply_candidate_state "$candidate" "tunnel-$mode"; then rm -f "$candidate"; return 1; fi
   rm -f "$candidate"
@@ -209,7 +222,7 @@ tunnel_start_enabled() {
 _tunnel_setup_fixed() {
   local id=$1 domain=$2 token=${3:-} address=${4:-} node port tmp
   cloudflared_require
-  node=$(require_vmess_node "$id"); port=$(jq -r '.port' <<<"$node")
+  node=$(require_vmess_node "$id") || return 1; port=$(jq -r '.port' <<<"$node")
   validate_domain "$domain" || die "无效 Tunnel 域名：$domain"
   [[ -n "$token" ]] || prompt_secret token 'Cloudflare Tunnel Token'
   [[ -n "$token" ]] || die 'Tunnel Token 不能为空。'
@@ -266,7 +279,7 @@ _tunnel_auto_remote_delete() {
 _tunnel_setup_auto() {
   local id=$1 domain=$2 address=${3:-} node port zone account response tunnel_id token records payload candidate
   cloudflared_require
-  node=$(require_vmess_node "$id"); port=$(jq -r '.port' <<<"$node")
+  node=$(require_vmess_node "$id") || return 1; port=$(jq -r '.port' <<<"$node")
   validate_domain "$domain" || die "无效 Tunnel 域名：$domain"
   [[ -n "$address" ]] || address=$domain
   [[ -s "$SBM_CF_DNS_ENV" ]] || die '先保存 Cloudflare API Token：sb cert setup-cloudflare（权限：区域 DNS 编辑 + 账户 Cloudflare Tunnel 编辑）。'
@@ -331,7 +344,7 @@ _tunnel_auto_finish() {
 _tunnel_setup_quick() {
   local id=$1 domain='' i
   cloudflared_require
-  require_vmess_node "$id" >/dev/null
+  require_vmess_node "$id" >/dev/null || return 1
   tunnel_auto_cleanup
   _tunnel_update_state quick "$id" '' ''
   write_tunnel_unit quick "$id"
@@ -399,8 +412,7 @@ _tunnel_stop() {
     . as $root |
     if .tunnel.mode=="quick" and .tunnel.node_id!=null then
       (.tunnel.node_id) as $id |
-      (.nodes[]|select(.id==$id)|.domain)="" |
-      (.nodes[]|select(.id==$id)|.client_address)=""
+      (.nodes[]|select(.id==$id)) |= (.domain="" | if (.protocol|endswith("-cf")) then .client_address="" else .server_address="" end)
     else . end |
     .tunnel={mode:"none",node_id:null,domain:null,client_address:null,protocol:"http2"}
   ' "$SBM_STATE" >"$candidate"
