@@ -801,7 +801,7 @@
   },
   {
    "id": "tunnel",
-   "label": "隧道",
+   "label": "隧道与优选",
    "sections": [
     {
      "shared": "tunnel/Cloudflare Tunnel"

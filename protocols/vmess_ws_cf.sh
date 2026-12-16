@@ -23,7 +23,7 @@ protocol_vmess_share() {
   local node=$1 secret=$2 domain address name uuid path payload
   domain=$(jq -r '.domain // ""' <<<"$node")
   address=$(jq -r '.client_address // ""' <<<"$node")
-  [[ -n "$address" ]] || address=$domain
+  address=$(tunnel_client_address "$domain" "$address") || return 1
   name=$(jq -r '.name' <<<"$node")
   uuid=$(jq -r '.uuid' <<<"$secret")
   path=$(jq -r '.ws_path' <<<"$node")
@@ -38,7 +38,7 @@ protocol_vmess_client_outbound() {
   local node=$1 secret=$2 domain address
   domain=$(jq -r '.domain // ""' <<<"$node")
   address=$(jq -r '.client_address // ""' <<<"$node")
-  [[ -n "$address" ]] || address=$domain
+  address=$(tunnel_client_address "$domain" "$address") || return 1
   jq -n \
     --arg tag "proxy-$(jq -r '.id' <<<"$node")" \
     --arg server "$address" --arg uuid "$(jq -r '.uuid' <<<"$secret")" \

@@ -7,7 +7,7 @@ Simplified example:
 ```json
 {
   "schema_version": 2,
-  "manager_version": "0.1.0-alpha.153",
+  "manager_version": "0.1.0-alpha.154",
   "settings": {
     "log_level": "info",
     "default_server_address": "edge.example.com",
@@ -338,3 +338,6 @@ with `ssl_reject_handshake on` plus the camouflage server using `certs/DOMAIN`) 
 `ufw:true` means UFW was active and must allow the node port. Without `mode` (alpha.135) a
 separate loopback Caddy `sb-reality-caddy` with `http_port` served the camouflage domain; it can
 still be detached. It excludes `reality_site` and `nginx_stream`.
+
+可选顶层字段 `cf_preferred` 为 CF 节点导出时的默认域名或 IPv4，不改节点原地址。
+面板通过 tunnel preferred ADDRESS|off --panel 单独维护 cf_panel，status --json 的 summary.cf_preferred 报告这一覆盖值，解除时恢复本地默认值。

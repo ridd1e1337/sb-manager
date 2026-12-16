@@ -511,7 +511,7 @@ tunnel_status() {
     if [[ $(jq -r '.tunnel.mode' "$SBM_STATE") != none ]]; then
       if [[ "$SBM_SKIP_INIT" == 1 ]]; then state=unmanaged; elif service_active "$SBM_TUNNEL_SERVICE"; then state=running; else state=stopped; fi
     fi
-    jq --arg state "$state" '.tunnel + {service_state:$state}' "$SBM_STATE"
+    jq --arg state "$state" '.tunnel + {preferred:(.cf_panel // .cf_preferred // "关闭"),service_state:$state}' "$SBM_STATE"
     return $?
   fi
   printf '模式：%s\n节点：%s\n域名：%s\n客户端地址：%s\n' \
@@ -519,3 +519,29 @@ tunnel_status() {
     "$(jq -r '.tunnel.domain // "-"' "$SBM_STATE")" "$(jq -r '.tunnel.client_address // "-"' "$SBM_STATE")"
   if [[ "$SBM_SKIP_INIT" != 1 ]] && service_exists "$SBM_TUNNEL_SERVICE"; then service_status_text "$SBM_TUNNEL_SERVICE" || true; fi
 }
+
+# Resolve only at export time. Explicit client addresses always win.
+tunnel_client_address() {
+  local domain=$1 address=$2 preferred=''
+  if [[ -n "$domain" && ( -z "$address" || "$address" == "$domain" ) ]]; then
+    preferred=$(jq -r '.cf_panel // .cf_preferred // ""' "$SBM_STATE") || return 1
+    address=${preferred:-$domain}
+  fi
+  printf '%s' "$address"
+}
+
+_tunnel_preferred() (
+  local address=$1 candidate key=cf_preferred
+  if [[ ${2:-} == --panel ]]; then key=cf_panel; fi
+  if [[ "$address" == off ]]; then address=''
+  elif ! validate_ipv4 "$address" && ! validate_domain "$address"; then
+    die '请填写优选域名、IPv4 或 off。'
+  fi
+  # Client-only metadata. Commit on the state filesystem without restarting services.
+  candidate=$(mktemp "$SBM_STATE.cf.XXXXXX") || return 1
+  trap 'rm -f -- "$candidate"' EXIT
+  jq --arg k "$key" --arg a "$address" 'if $a=="" then del(.[$k]) else .[$k]=$a end' "$SBM_STATE" >"$candidate" &&
+    state_validate "$candidate" && state_update_timestamp "$candidate" &&
+    chmod 600 "$candidate" && mv -f "$candidate" "$SBM_STATE"
+)
+tunnel_preferred() { with_state_transaction tunnel-preferred _tunnel_preferred "$@"; }

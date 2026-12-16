@@ -295,6 +295,7 @@
      "--json"
     ],
     "items": [
+     {"label": "默认优选入口", "path": "preferred"},
      {
       "label": "模式",
       "path": "mode",
@@ -339,6 +340,10 @@
     ]
    },
    "actions": [
+    {
+     "label": "优选入口", "menu": true, "args": ["tunnel", "preferred", "{address}"],
+     "fields": [{"key":"address","label":"域名、IPv4 或 off（面板启用优选时自动覆盖）","kind":"text","required":true}]
+    },
     {
      "label": "一键固定隧道",
      "args": [

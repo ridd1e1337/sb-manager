@@ -19,7 +19,7 @@ protocol_vless_cf_share() {
   local node=$1 secret=$2 domain address
   domain=$(jq -r '.domain // ""' <<<"$node")
   address=$(jq -r '.client_address // ""' <<<"$node")
-  [[ -n "$address" ]] || address=$domain
+  address=$(tunnel_client_address "$domain" "$address") || return 1
   [[ -n "$domain" && -n "$address" ]] || { log_warn "节点 $(jq -r '.id' <<<"$node") 尚未配置 Tunnel 域名/客户端地址。"; return 1; }
   printf 'vless://%s@%s?encryption=none&security=tls&sni=%s&fp=chrome&alpn=http%%2F1.1&type=ws&host=%s&path=%s#%s\n' \
     "$(jq -r '.uuid' <<<"$secret")" "$(format_hostport "$address" 443)" "$(urlencode "$domain")" "$(urlencode "$domain")" \
@@ -30,7 +30,7 @@ protocol_vless_cf_client_outbound() {
   local node=$1 secret=$2 domain address
   domain=$(jq -r '.domain // ""' <<<"$node")
   address=$(jq -r '.client_address // ""' <<<"$node")
-  [[ -n "$address" ]] || address=$domain
+  address=$(tunnel_client_address "$domain" "$address") || return 1
   jq -n \
     --arg tag "proxy-$(jq -r '.id' <<<"$node")" \
     --arg server "$address" --arg uuid "$(jq -r '.uuid' <<<"$secret")" \
