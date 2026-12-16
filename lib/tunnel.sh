@@ -291,6 +291,8 @@ _tunnel_auto_remote_delete() {
 # hostname to this node and add the proxied CNAME with the saved API token.
 _tunnel_setup_auto() {
   local id=$1 domain=$2 address=${3:-} node port zone account response tunnel_id token records payload candidate
+  # One-step setup: fetch cloudflared when this machine has none yet.
+  [[ -x "$SBM_CLOUDFLARED_BIN" ]] || { log_info '正在安装 cloudflared…'; _cloudflared_install || die 'cloudflared 安装失败。'; }
   cloudflared_require
   node=$(require_vmess_node "$id") || return 1; port=$(jq -r '.port' <<<"$node")
   validate_domain "$domain" || die "无效 Tunnel 域名：$domain"
@@ -356,6 +358,8 @@ _tunnel_auto_finish() {
 
 _tunnel_setup_quick() {
   local id=$1 domain='' i
+  # One-step setup: fetch cloudflared when this machine has none yet.
+  [[ -x "$SBM_CLOUDFLARED_BIN" ]] || { log_info '正在安装 cloudflared…'; _cloudflared_install || die 'cloudflared 安装失败。'; }
   cloudflared_require
   require_vmess_node "$id" >/dev/null || return 1
   tunnel_auto_cleanup

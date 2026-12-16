@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.152
+
+- `sb tunnel auto` 和 `sb tunnel quick` 在本机还没有 cloudflared 时自动安装，不再要求先运行 `sb cloudflared install`。
+
 ## 0.1.0-alpha.151
 
 - 隧道回源地址改由内核模块决定（`tunnel_node_origin_h2`）；sing-box 节点仍是明文 HTTP，行为不变。
