@@ -63,6 +63,18 @@ require_vmess_node() {
   printf '%s\n' "$node"
 }
 
+# What cloudflared is told about the node on PORT: plain HTTP, or HTTPS with
+# HTTP/2 when the core says the node needs it (tunnel_node_origin_h2, defined
+# per core: streamed uploads only pass over HTTP/2).
+tunnel_origin_h2() {
+  local node
+  declare -F tunnel_node_origin_h2 >/dev/null 2>&1 || return 1
+  node=$(jq -c --argjson p "$1" 'first(.nodes[]? | select(.port==$p)) // empty' "$SBM_STATE") || return 1
+  [[ -n "$node" ]] && tunnel_node_origin_h2 "$node"
+}
+tunnel_origin_url() { if tunnel_origin_h2 "$1"; then printf 'https://127.0.0.1:%s\n' "$1"; else printf 'http://127.0.0.1:%s\n' "$1"; fi; }
+tunnel_origin_quick_args() { if tunnel_origin_h2 "$1"; then printf -- '--url https://127.0.0.1:%s --no-tls-verify --http2-origin\n' "$1"; else printf -- '--url http://127.0.0.1:%s\n' "$1"; fi; }
+
 # Nodes a tunnel can point at (tunnel_node_supported is defined per core).
 tunnel_nodes_json() {
   local node out='[]'
@@ -127,7 +139,7 @@ Type=simple
 User=$SBM_SERVICE_USER
 Group=$SBM_SERVICE_USER
 Environment=HOME=$SBM_VAR/cloudflared-home
-ExecStart=$SBM_CLOUDFLARED_BIN tunnel --no-autoupdate --edge-ip-version auto --protocol http2 --url http://127.0.0.1:$port
+ExecStart=$SBM_CLOUDFLARED_BIN tunnel --no-autoupdate --edge-ip-version auto --protocol http2 $(tunnel_origin_quick_args "$port")
 Restart=on-failure
 RestartSec=5s
 TasksMax=512
@@ -171,7 +183,7 @@ EOF_POST
 )
         write_openrc_supervised_service \
           "$unit" 'sb-manager Cloudflare Quick Tunnel' 'sb-manager Cloudflare Quick Tunnel' \
-          "$SBM_CLOUDFLARED_BIN" "tunnel --no-autoupdate --edge-ip-version auto --protocol http2 --url http://127.0.0.1:$port" \
+          "$SBM_CLOUDFLARED_BIN" "tunnel --no-autoupdate --edge-ip-version auto --protocol http2 $(tunnel_origin_quick_args "$port")" \
           "$SBM_SERVICE_USER" "$SBM_TUNNEL_LOG" "$SBM_TUNNEL_ERROR_LOG" "$dependency" "$start_post" "$SBM_VAR/cloudflared-home"
       fi
       ;;
@@ -240,7 +252,8 @@ _tunnel_setup_fixed() {
   log_ok '固定 Tunnel 服务已启动。'
   printf '\n请在 Cloudflare Tunnel 控制台配置 Published application：\n'
   printf '  Hostname    : %s\n' "$domain"
-  printf '  Service URL : http://127.0.0.1:%s\n' "$port"
+  printf '  Service URL : %s\n' "$(tunnel_origin_url "$port")"
+  if tunnel_origin_h2 "$port"; then printf '  并在该应用的 TLS 设置里打开 No TLS Verify 和 HTTP2 connection。\n'; fi
 }
 tunnel_setup_fixed() { with_state_transaction tunnel-fixed _tunnel_setup_fixed "$@"; }
 
@@ -328,8 +341,8 @@ _tunnel_auto_finish() {
     token=$(jq -r '.result // "" | strings' <<<"$response")
   fi
   [[ "$token" =~ ^[A-Za-z0-9_=+/-]{20,}$ ]] || { log_error 'Cloudflare 没有返回隧道令牌。'; return 1; }
-  payload=$(jq -cn --arg host "$domain" --arg service "http://127.0.0.1:$port" \
-    '{config:{ingress:[{hostname:$host,service:$service},{service:"http_status:404"}]}}') || return 1
+  payload=$(jq -cn --arg host "$domain" --arg service "$(tunnel_origin_url "$port")" --argjson h2 "$(tunnel_origin_h2 "$port" && echo true || echo false)" \
+    '{config:{ingress:[({hostname:$host,service:$service} + (if $h2 then {originRequest:{noTLSVerify:true,http2Origin:true}} else {} end)),{service:"http_status:404"}]}}') || return 1
   cloudflare_dns_api PUT "accounts/$account/cfd_tunnel/$tunnel_id/configurations" "$payload" >/dev/null || return 1
   payload=$(jq -cn --arg name "$domain" --arg content "$tunnel_id.cfargotunnel.com" \
     '{type:"CNAME",name:$name,content:$content,ttl:1,proxied:true,comment:"sb-manager:tunnel"}') || return 1

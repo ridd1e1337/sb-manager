@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.151
+
+- 隧道回源地址改由内核模块决定（`tunnel_node_origin_h2`）；sing-box 节点仍是明文 HTTP，行为不变。
+
 ## 0.1.0-alpha.150
 
 - 新增 `sb tunnel nodes [--json]`，列出能走 Cloudflare Tunnel 的节点；面板隧道页的节点下拉改用它。
