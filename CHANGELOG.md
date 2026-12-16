@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.153
+
+- 隧道给非 Cloudflare 类型的节点写入域名时，同时把客户端地址标为手动，避免之后被本机 IP 覆盖（sing-box 节点不受影响）。
+
 ## 0.1.0-alpha.152
 
 - `sb tunnel auto` 和 `sb tunnel quick` 在本机还没有 cloudflared 时自动安装，不再要求先运行 `sb cloudflared install`。

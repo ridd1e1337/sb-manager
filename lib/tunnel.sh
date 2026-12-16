@@ -202,7 +202,7 @@ _tunnel_update_state() {
     .tunnel.client_address=(if $address=="" then null else $address end) |
     (.nodes[]|select(.id==$id)) |= (
       if (.protocol|endswith("-cf")) then .domain=$domain | .client_address=(if $address=="" then $domain else $address end)
-      else .domain=$domain | .server_address=(if $address=="" then $domain else $address end) end)
+      else .domain=$domain | .server_address=(if $address=="" then $domain else $address end) | .server_address_source="manual" end)
   ' "$SBM_STATE" >"$candidate"
   if ! apply_candidate_state "$candidate" "tunnel-$mode"; then rm -f "$candidate"; return 1; fi
   rm -f "$candidate"
