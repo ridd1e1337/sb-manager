@@ -30,6 +30,7 @@ protocol_vmess_std_share() {
   [[ -n $(jq -r '.server_address // ""' <<<"$node") ]] || return 1
   outbound=$(protocol_vmess_std_client_outbound "$node" "$secret") || return 1
   outbound=$(singbox_apply_override "$outbound" "$(singbox_node_override "$node" outbound)") || return 1
+  outbound=$(tunnel_export_outbound "$node" "$outbound") || return 1
   network=$(jq -r '.transport.type // "tcp"' <<<"$outbound")
   case "$network" in tcp|ws|grpc|httpupgrade) ;; *) log_warn "分享链接无法表达 $network 传输，请使用 sing-box 客户端配置。"; return 1;; esac
   payload=$(jq -c --arg name "$(jq -r '.name' <<<"$node")" --arg network "$network" '

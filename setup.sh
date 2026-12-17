@@ -734,6 +734,11 @@ fi
 
 trap - ERR
 setup_release_lock
+# An upgrade can change exported addresses without changing node state.
+if [[ "$NO_START" != 1 ]] && jq -e '(.cf_panel // .cf_preferred // "")!="" and
+    (any(.nodes[]?; .cloudflare==true) or .tunnel.mode=="managed")' "$SBM_STATE" >/dev/null; then
+  substore_remote_auto_push || log_warn '优选入口更新后未能触发订阅同步。'
+fi
 if [[ "$INIT_VPS" == 1 ]]; then
   if ! "$SBM_BIN_DIR/sb" vps init; then
     printf 'sing-box 管理器已安装；VPS 初始化未完成，请按上方提示处理后运行 sb vps init。\n' >&2

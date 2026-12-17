@@ -62,7 +62,11 @@ node_client_outbound() {
   [[ -n "$outbound" ]] || return 1
   outbound=$(jq --arg tag "$tag" 'if type=="array" then . else .tag=$tag end' <<<"$outbound")
   override=$(singbox_node_override "$node" outbound)
-  singbox_apply_override "$outbound" "$override"
+  outbound=$(singbox_apply_override "$outbound" "$override") || return 1
+  case "$protocol" in
+    vless|vmess) tunnel_export_outbound "$node" "$outbound" ;;
+    *) printf '%s\n' "$outbound" ;;
+  esac
 }
 
 node_substore_line() {

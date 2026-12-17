@@ -40,6 +40,7 @@ protocol_vless_share() {
   local node=$1 secret=$2 node_secret=$3 outbound address port uuid flow security domain network uri query
   outbound=$(protocol_vless_client_outbound "$node" "$secret" "$node_secret") || return 1
   outbound=$(singbox_apply_override "$outbound" "$(singbox_node_override "$node" outbound)") || return 1
+  outbound=$(tunnel_export_outbound "$node" "$outbound") || return 1
   address=$(jq -r '.server' <<<"$outbound"); port=$(jq -r '.server_port' <<<"$outbound")
   uuid=$(jq -r '.uuid' <<<"$outbound"); flow=$(jq -r '.flow // ""' <<<"$outbound")
   domain=$(jq -r '.tls.server_name // ""' <<<"$outbound")

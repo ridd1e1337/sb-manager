@@ -545,3 +545,54 @@ _tunnel_preferred() (
     chmod 600 "$candidate" && mv -f "$candidate" "$SBM_STATE"
 )
 tunnel_preferred() { with_state_transaction tunnel-preferred _tunnel_preferred "$@"; }
+
+# Apply the public endpoint only to the final client copy, after transport
+# overrides and native profile validation. Never cache it as an origin.
+tunnel_export_outbound() {
+  local node=$1 outbound=$2
+  jq -c --slurpfile state "$SBM_STATE" --argjson n "$node" '
+    $state[0] as $s | ($s.cf_panel // $s.cf_preferred // "") as $ip |
+    if $ip=="" or ($n.protocol|IN("vless","vmess")|not) or $n.security=="reality" then .
+    else
+      (.streamSettings!=null) as $xr |
+      (.streamSettings.network // .transport.type // "") as $net |
+      (.streamSettings[$net+"Settings"] // .transport // {}) as $tr |
+      (($tr.host // $tr.headers.Host // "") | if type=="array" then .[0] else . end) as $host |
+      (if ($n.domain // "")!="" then $n.domain elif ($host // "")!="" then $host else $n.server_address end) as $d |
+      ($tr.path // "/" | tostring | split("?")[0] // "/") as $path |
+      ($n.server_address // "") as $addr |
+      (.settings.vnext[0].address // .settings.address // .server // "") as $effective |
+      ($s.tunnel // {}) as $t |
+      def bound:
+        if $t.mode=="managed" then
+          # cloudflared uses the first matching ingress rule.
+          (first($t.routes[]? | select(.hostname==$d) |
+            select(.path=="" or (.path as $re | $path | test($re)))) // {}) as $r |
+          (if $n.security=="tls" then "https" else "http" end) as $scheme |
+          any(("127.0.0.1","localhost","[::1]"); $r.service==($scheme+"://"+.+":"+($n.port|tostring)))
+        else ($t.mode|IN("fixed","quick")) and $t.node_id==$n.id and $t.domain==$d end;
+      if ($n.cloudflare==true and ($n.domain // "")=="") or ($net|IN("ws","httpupgrade","xhttp")|not) or ($d // "")=="" or
+         ($host!="" and $host!=$d) or
+         ($addr!="" and $addr!=$d and $n.server_address_source!="auto") or
+         ($effective!="" and $effective!=$d and $effective!=$addr) or
+         (.tls.reality.enabled==true or .streamSettings.security=="reality") then .
+      elif $n.cloudflare!=true and ((try bound catch false)|not) then .
+      elif $xr then
+        (if .settings.vnext!=null then .settings.vnext[0] else .settings end) as $endpoint |
+        if $endpoint.address==null then . else
+          (if .settings.vnext!=null then .settings.vnext[0] |= (.address=$ip | .port=443)
+           else .settings |= (.address=$ip | .port=443) end) |
+          if $n.cloudflare==true then . else
+            .streamSettings.security="tls" |
+            .streamSettings.tlsSettings.serverName=$d |
+            .streamSettings[$net+"Settings"].host=$d |
+            if $net=="xhttp" and (.streamSettings.xhttpSettings.mode // "auto")=="auto"
+            then .streamSettings.xhttpSettings.mode="packet-up" else . end
+          end
+        end
+      else
+        .server=$ip | .server_port=443 | .tls.enabled=true | .tls.server_name=$d |
+        if $net=="ws" then .transport.headers.Host=$d else .transport.host=$d end
+      end
+    end' <<<"$outbound"
+}
