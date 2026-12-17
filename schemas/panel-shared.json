@@ -400,7 +400,8 @@
        "label": "节点名称",
        "kind": "text",
        "flag": "--name",
-       "placeholder": "留空用默认名"
+       "placeholder": "留空用默认名",
+       "default": "{machine}"
       },
       {
        "key": "client_address",

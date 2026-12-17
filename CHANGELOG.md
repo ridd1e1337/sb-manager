@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.157
+
+- 面板「一键搭建节点」的节点名称默认填成「地区 + 机器名」（如 `SG Oracle lingyun`），不再落到协议默认名。
+
 ## 0.1.0-alpha.156
 
 - 新增 `sb tunnel new <PRESET> <DOMAIN> [--name N] [--address A]`：选一种预设、给一个域名，一步建好经 Cloudflare 的节点和固定隧道，失败时撤销刚加的节点；`sb tunnel presets [--json]` 列出预设（`vless-ws`、`vmess-ws`）。面板隧道页新增「一键搭建节点」。
