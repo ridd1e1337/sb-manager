@@ -287,7 +287,7 @@
   "tunnel/Cloudflare Tunnel": {
    "title": "Cloudflare Tunnel",
    "note": "让节点经 Cloudflare 对外服务，本机不用开端口。",
-   "help": "一键固定隧道用「TLS 证书」里保存的 Cloudflare API Token（需含 DNS 编辑和 Cloudflare Tunnel 编辑）自动完成；临时隧道不用域名，但地址会变。需要先安装下方的 cloudflared。",
+   "help": "「一键搭建节点」选一种预设、填一个域名，节点和隧道一次建好；「一键固定隧道」给已有节点挂隧道。都用「TLS 证书」里保存的 Cloudflare API Token（需含 DNS 编辑和 Cloudflare Tunnel 编辑）。临时隧道不用域名，但地址会变。",
    "status": {
     "cmd": [
      "tunnel",
@@ -295,7 +295,10 @@
      "--json"
     ],
     "items": [
-     {"label": "默认优选入口", "path": "preferred"},
+     {
+      "label": "默认优选入口",
+      "path": "preferred"
+     },
      {
       "label": "模式",
       "path": "mode",
@@ -341,8 +344,74 @@
    },
    "actions": [
     {
-     "label": "优选入口", "menu": true, "args": ["tunnel", "preferred", "{address}"],
-     "fields": [{"key":"address","label":"域名、IPv4 或 off（面板启用优选时自动覆盖）","kind":"text","required":true}]
+     "label": "优选入口",
+     "menu": true,
+     "args": [
+      "tunnel",
+      "preferred",
+      "{address}"
+     ],
+     "fields": [
+      {
+       "key": "address",
+       "label": "域名、IPv4 或 off（面板启用优选时自动覆盖）",
+       "kind": "text",
+       "required": true
+      }
+     ]
+    },
+    {
+     "label": "一键搭建节点",
+     "primary": true,
+     "args": [
+      "tunnel",
+      "new",
+      "{preset}",
+      "{domain}"
+     ],
+     "fields": [
+      {
+       "key": "preset",
+       "label": "类型",
+       "kind": "select",
+       "required": true,
+       "source": {
+        "key": "preset",
+        "label": "类型",
+        "cmd": [
+         "tunnel",
+         "presets",
+         "--json"
+        ],
+        "value": "id",
+        "text": "name"
+       }
+      },
+      {
+       "key": "domain",
+       "label": "隧道域名",
+       "kind": "text",
+       "required": true,
+       "placeholder": "node.example.com",
+       "note": "Cloudflare 上还没有记录的子域名"
+      },
+      {
+       "key": "name",
+       "label": "节点名称",
+       "kind": "text",
+       "flag": "--name",
+       "placeholder": "留空用默认名"
+      },
+      {
+       "key": "client_address",
+       "label": "客户端连接地址",
+       "kind": "text",
+       "flag": "--address",
+       "placeholder": "留空与域名相同",
+       "note": "可填优选域名或 IP"
+      }
+     ],
+     "confirm": "新建一个经 Cloudflare 的节点，并用已保存的 Cloudflare API Token 自动创建隧道和 DNS 记录。"
     },
     {
      "label": "一键固定隧道",
@@ -388,8 +457,7 @@
        "note": "可填优选域名或 IP"
       }
      ],
-     "confirm": "用已保存的 Cloudflare API Token 自动创建隧道和 DNS 记录，会替换当前的隧道设置。",
-     "primary": true
+     "confirm": "用已保存的 Cloudflare API Token 自动创建隧道和 DNS 记录，会替换当前的隧道设置。"
     },
     {
      "label": "开启临时隧道",

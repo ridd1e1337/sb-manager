@@ -336,6 +336,39 @@ _tunnel_setup_auto() {
 }
 tunnel_setup_auto() { with_state_transaction tunnel-auto _tunnel_setup_auto "$@"; }
 
+# From nothing to a working node in one step: a preset node plus its tunnel.
+# The presets belong to the core (tunnel_presets_json / tunnel_preset_args).
+tunnel_new() {
+  local preset=${1:-} domain=${2:-} name='' address='' id current
+  local -a args=()
+  (( $# >= 2 )) || usage_die '用法：sb tunnel new <PRESET> <DOMAIN> [--name NAME] [--address CLIENT_ADDRESS]'
+  shift 2
+  while (( $# )); do
+    case "$1" in
+      --name) name=${2:?缺少名称}; shift 2;;
+      --address) address=${2:?缺少地址}; shift 2;;
+      *) usage_die "未知参数：$1";;
+    esac
+  done
+  mapfile -t args < <(tunnel_preset_args "$preset")
+  (( ${#args[@]} )) || usage_die "未知预设：$preset。可用：$(tunnel_presets_json | jq -r 'map(.id)|join("、")')"
+  domain=${domain%.}; domain=${domain,,}
+  validate_domain "$domain" || die "无效 Tunnel 域名：$domain"
+  [[ -s "$SBM_CF_DNS_ENV" ]] || die '先保存 Cloudflare API Token：sb cert setup-cloudflare（权限：区域 DNS 编辑 + 账户 Cloudflare Tunnel 编辑）。'
+  current=$(jq -r 'if (.tunnel.mode // "none")=="none" then "" else (.tunnel.node_id // .tunnel.mode) end' "$SBM_STATE")
+  [[ -z "$current" ]] || die "这台机器的隧道正在给 $current 用，一条隧道只带一个节点；先执行 sb tunnel stop 再新建。"
+  id="cf-$(random_hex 3)"
+  [[ -z "$name" ]] || args+=(--name "$name")
+  node_add "${args[@]}" --id "$id"
+  # The tunnel step exits on failure; keep that inside a subshell so the
+  # node added a moment ago can be taken back.
+  if ! ( tunnel_setup_auto "$id" "$domain" "$address" ); then
+    ( node_delete "$id" ) >/dev/null 2>&1 || log_warn "节点 $id 未能自动撤销，请手动删除。"
+    die '隧道没有建成，刚添加的节点已撤销。'
+  fi
+  node_share "$id" 0 || true
+}
+
 _tunnel_auto_finish() {
   local account=$1 zone=$2 tunnel_id=$3 domain=$4 port=$5 token=$6 response payload tmp
   if [[ -z "$token" ]]; then

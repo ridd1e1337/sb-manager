@@ -21,6 +21,17 @@ node_ech_extension() {
 # Nodes a Cloudflare Tunnel can point at (see lib/tunnel.sh).
 tunnel_node_supported() { [[ $(jq -r '.protocol' <<<"$1") == *-cf ]]; }
 
+# Ready-made nodes for `tunnel new` (lib/tunnel.sh).
+tunnel_presets_json() {
+  jq -cn '[{id:"vless-ws",name:"VLESS + WebSocket"},{id:"vmess-ws",name:"VMess + WebSocket"}]'
+}
+tunnel_preset_args() {
+  case "$1" in
+    vless-ws) printf '%s\n' vless-ws-cf;;
+    vmess-ws) printf '%s\n' vmess-ws-cf;;
+  esac
+}
+
 node_protocol_label() {
   case "$1" in
     vmess-ws-cf) printf 'VMess-WS-CF' ;;
