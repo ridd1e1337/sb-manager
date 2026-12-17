@@ -32,13 +32,13 @@ substore_remote_api() {
 _substore_remote_links() {
   local out=$1
   export_substore_links "$out" remote >/dev/null 2>&1 || return 1
-  # An intentional opt-out must also remove the last previously published link.
-  # Keep the empty-export guard for failed exports of eligible nodes.
+  # Deleting, disabling or opting out the last node must also remove the link
+  # published earlier, so an empty export is pushed as it is. Only an empty
+  # export while eligible nodes exist is a failure.
   [[ -s "$out" ]] && return 0
-  jq -e 'any(.nodes[]?; .substore_sync=="off") and
-    (any(.nodes[]?; .enabled and .substore_sync!="off" and
-      .protocol!="direct" and .protocol!="tunnel" and any(.users[]?; .enabled)) | not)' "$SBM_STATE" >/dev/null ||
-    { log_error '本机没有可推送的节点链接（没有启用的节点？）。'; return 1; }
+  jq -e 'any(.nodes[]?; .enabled and .substore_sync!="off" and
+      .protocol!="direct" and .protocol!="tunnel" and any(.users[]?; .enabled)) | not' "$SBM_STATE" >/dev/null ||
+    { log_error '本机节点的链接没有导出成功，中心 Sub-Store 保持原样。'; return 1; }
 }
 
 # Cheap fingerprint of everything a share link depends on (node definitions,
@@ -78,6 +78,9 @@ substore_remote_push() {
     # Existing source: replace only its content.
     jq -n --rawfile content "$links" '{content:$content}' >"$body"
     response=$(substore_remote_api PATCH "/api/sub/$(jq -rn --arg n "$name" '$n|@uri')" "$body") || { rm -f "$links" "$body"; log_error '更新中心 Sub-Store 来源失败。'; return 1; }
+  elif ((count == 0)); then
+    # Nothing to publish and no source yet: do not create an empty one.
+    rm -f "$links"; (umask 077; printf '%s %s\n' "$fp" "$name" >"$SBM_SUBSTORE_REMOTE_HASH"); return 0
   else
     jq -n --arg name "$name" --arg display "$display" --argjson tags "$tags" --rawfile content "$links" \
       '{name:$name, displayName:$display, source:"local", content:$content, tag:$tags}' >"$body"
