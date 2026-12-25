@@ -2,7 +2,7 @@
 
 `sb-manager` 是只使用 sing-box 内核的一键安装与多协议节点管理脚本（VLESS 也由 sing-box 运行），支持 systemd 和 OpenRC，并提供可选的新 VPS 基础初始化。安装后运行 `sb`，按面板提示添加节点、申请证书和导入客户端。
 
-当前版本：`0.1.0-alpha.164`
+当前版本：`0.1.0-alpha.165`
 
 仅作落地的入站可在 Remix 新建或编辑时关闭「同步到 Sub-Store」，或在 `node add` 时加 `--substore-sync off`。已有入站用 `sb node set ID --substore-sync off` 关闭，换成 `on` 恢复。默认开启。手动分享和本机订阅不受影响。
 

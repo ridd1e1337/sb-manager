@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.165
+
+- 修复 `sb unlock` 提示「未知命令」，以及旧版 jq（1.5 / 1.6）上检测出错。
+- 修复旧版 jq（1.5 / 1.6）上「证书状态」和「网站共用 443」报错。
+
 ## 0.1.0-alpha.164
 
 - 新增 `sb unlock`：检测这台机器能不能用 ChatGPT、Claude、Gemini、Netflix、YouTube Premium、TikTok。

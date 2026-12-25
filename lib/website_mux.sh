@@ -151,11 +151,11 @@ _website_mux_setup() {
   fi
   candidate=$(state_candidate) || return 1
   jq --arg server "$server" --arg binary "$binary" --arg original "$original_binary" --arg config "$config" \
-    --arg init "$init" --arg override "$override" --arg module "$module" --argjson website_port "$website_port" --argjson relay_port "$relay_port" '
+    --arg init "$init" --arg override "$override" --arg nginx_module "$module" --argjson website_port "$website_port" --argjson relay_port "$relay_port" '
     .nginx_stream.enabled=true | .nginx_stream.port=443
     | .nginx_stream.backend=(if $server=="nginx" then "nginx-site" else "caddy" end)
     | .nginx_stream.website={managed:true,server:$server,binary:$binary,original_binary:$original,config:$config,
-        init:$init,service_override:$override,stream_module:$module,website_port:$website_port,relay_port:$relay_port}
+        init:$init,service_override:$override,stream_module:$nginx_module,website_port:$website_port,relay_port:$relay_port}
   ' "$SBM_STATE" >"$candidate" || return 1
   apply_candidate_state "$candidate" website-setup || return 1
   rm -f "$candidate"

@@ -426,8 +426,8 @@ cert_list_json() {
           if (( days < 0 )); then status=expired; elif (( days < 7 )); then status=critical; elif (( days < 20 )); then status=expiring; else status=valid; fi
         else status=invalid; fi
       fi
-      jq -cn --arg domain "$domain" --arg path "$path" --arg end "$end" --argjson days "$days" --arg status "$status" \
-        '{domain:$domain,path:$path,expires_at:(if $end=="" then null else $end end),days_remaining:$days,status:$status}'
+      jq -cn --arg domain "$domain" --arg path "$path" --arg expires "$end" --argjson days "$days" --arg status "$status" \
+        '{domain:$domain,path:$path,expires_at:(if $expires=="" then null else $expires end),days_remaining:$days,status:$status}'
     done < <(jq -c '.certificates[]?' "$SBM_STATE")
   } | jq -s .
 }

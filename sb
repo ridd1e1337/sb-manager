@@ -246,7 +246,7 @@ sb_help_full() {
 EOF_HELP
 }
 
-SBM_HELP_TOPICS='status node panel quick user share export subscription substore tunnel cert traffic notify health tcp bbr hy2 network vps firewall mux caddy maintenance settings core openlist reality update cloudflared deps acme api realm config routing outbound balancer route chain warp dns tools logs restart uninstall'
+SBM_HELP_TOPICS='status node panel quick user share export subscription substore tunnel cert traffic notify health tcp bbr hy2 network unlock vps firewall mux caddy maintenance settings core openlist reality update cloudflared deps acme api realm config routing outbound balancer route chain warp dns tools logs restart uninstall'
 
 sb_help_overview() {
   cat <<EOF_OVERVIEW
@@ -266,7 +266,7 @@ sb-manager ${SBM_VERSION}：状态驱动的 sing-box 多协议管理器
 
 节点与客户端：export  subscription  substore  tunnel  cert
 流量与监控：  traffic  notify  health  probe
-网络调优：    tcp  bbr  hy2  network
+网络调优：    tcp  bbr  hy2  network  unlock
 服务器与网站：vps  firewall  mux  caddy  openlist  reality  maintenance  settings
 分流与出站：  routing  outbound  chain  warp  balancer  route  dns  tools
 核心与维护：  core  cloudflared  deps  acme  api  realm  config

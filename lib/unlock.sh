@@ -77,8 +77,8 @@ unlock_cli() {
   for id in "${ids[@]}"; do
     state=fail region=- note=-
     read -r state region note <"$dir/$id" || true
-    rows=$(jq -c --arg id "$id" --arg label "${label[$id]}" --arg s "${state:-fail}" --arg r "${region:--}" --arg n "${note:--}" \
-      '. + [{id:$id,name:$label,state:$s,region:(if $r=="-" then "" else $r end),note:(if $n=="-" then "" else $n end)}]' <<<"$rows")
+    rows=$(jq -c --arg id "$id" --arg title "${label[$id]}" --arg s "${state:-fail}" --arg r "${region:--}" --arg n "${note:--}" \
+      '. + [{id:$id,name:$title,state:$s,region:(if $r=="-" then "" else $r end),note:(if $n=="-" then "" else $n end)}]' <<<"$rows")
   done
   rm -rf -- "$dir"
   if [[ $json == 1 ]]; then jq -c --arg at "$(now_iso)" '{checked_at:$at,services:.}' <<<"$rows"; return 0; fi
