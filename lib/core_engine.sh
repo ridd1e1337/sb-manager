@@ -10,7 +10,7 @@ core_release_json() {
 }
 
 core_fallback_version() {
-  local version=${SBM_CORE_FALLBACK_VERSION:-1.14.4}
+  local version=${SBM_CORE_FALLBACK_VERSION:-1.14.11}
   version=${version#v}
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]] || die "无效的 sing-box fallback 版本：$version"
   printf '%s\n' "$version"
@@ -44,10 +44,10 @@ core_fallback_asset_digest() {
   local version=${1#v} arch=$2
   [[ "$version" == "$(core_fallback_version)" ]] || return 1
   case "$arch" in
-    amd64) printf '%s\n' 'sha256:699a1b510aa4396b2176d32d1181920399ebf1e267835da6f3b598d0f7c24968' ;;
-    arm64) printf '%s\n' 'sha256:436441f76ee2f7fe21b5b2d426d3cb261a480455a704865789ad533e4273ec26' ;;
-    armv7) printf '%s\n' 'sha256:fd164ed45ebc784f657a3e1d0e0ad0f68afdcff864ee57122c2cfed3ddb80a00' ;;
-    386) printf '%s\n' 'sha256:efb46daaa48ee55e090bd1dfcaee34bfbe9bdbd9b89fa9f328d25f81a619e865' ;;
+    amd64) printf '%s\n' 'sha256:4ee312005becc6cdb9315508f42238d2908eac62cde895d2000aa278ec7feeec' ;;
+    arm64) printf '%s\n' 'sha256:ec4d676f4f92b6f75065eb9b8e5ea9a3f4181d0624ba1517b5bebd4409bf4182' ;;
+    armv7) printf '%s\n' 'sha256:a5ab2c914082f3f3c20fbb3608ffcc7fc13ca134889a0925dd46e0b64216e137' ;;
+    386) printf '%s\n' 'sha256:fd8cd6b78cfd2b6cfd6a126da609adda03a7ced5de812e98b026abdaf4f04a8b' ;;
     *) return 1 ;;
   esac
 }

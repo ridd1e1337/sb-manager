@@ -2,7 +2,7 @@
 
 `sb-manager` 是只使用 sing-box 内核的一键安装与多协议节点管理脚本（VLESS 也由 sing-box 运行），支持 systemd 和 OpenRC，并提供可选的新 VPS 基础初始化。安装后运行 `sb`，按面板提示添加节点、申请证书和导入客户端。
 
-当前版本：`0.1.0-alpha.160`
+当前版本：`0.1.0-alpha.161`
 
 仅作落地的入站可在 Remix 新建或编辑时关闭「同步到 Sub-Store」，或在 `node add` 时加 `--substore-sync off`。已有入站用 `sb node set ID --substore-sync off` 关闭，换成 `on` 恢复。默认开启。手动分享和本机订阅不受影响。
 
@@ -45,6 +45,7 @@ sb
 常用流程：
 
 1. 选择“添加节点”，选择协议；地址、端口都有推荐值，直接回车即可。各协议的进阶选项合并成一个问题“其余选项使用推荐值？”，回车跳过，输入 `n` 再逐项设置。
+   “VPN 服务器”里有 WireGuard、OpenVPN、IKEv2、SSTP 和 MASQUE；IKEv2 和 SSTP 可用手机或电脑系统自带的 VPN 设置连接。后三种需要 sing-box 1.15（目前先运行 `sb core channel preview`，再运行 `sb core update`）。
 2. 需要 TLS 的协议直接输入 Cloudflare 托管的域名；没有可用证书时，自动添加指向本机公网 IP 的 DNS 记录（关闭橙云），再申请证书。首次填写 API Token 和邮箱，之后自动复用。
 3. 创建完成后复制分享链接、二维码或 sing-box 配置，导入客户端。Snell 会把 Surge 原生配置放在最上面，可直接复制到 Surge 的 `[Proxy]` 段。
 

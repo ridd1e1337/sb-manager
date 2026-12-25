@@ -3,11 +3,13 @@
 
 node_clone_defaults() {
   local node=$1
-  jq '{name,protocol,domain:(.domain // ""),server_address:(.server_address // ""),client_address:(.client_address // ""),
+  jq '((.obfs|objects) // {}) as $o | {name,protocol,domain:(.domain // ""),server_address:(.server_address // ""),client_address:(.client_address // ""),
       port,listen,network:(.network // ""),method:(.method // ""),multiplex:(.multiplex // true),ws_path:(.ws_path // ""),
-      obfs:(.obfs.type // ""),obfs_min_packet_size:(.obfs.min_packet_size // 512),obfs_max_packet_size:(.obfs.max_packet_size // 1200),disable_chrome_parrot:(.disable_chrome_parrot // false),bbr_profile:(.bbr_profile // ""),brutal_debug:(.brutal_debug // false),obfs_host:(.obfs_host // ""),masquerade:(.masquerade // ""),security:(.security // ""),flow:(.flow // ""),
+      obfs:($o.type // ""),obfs_min_packet_size:($o.min_packet_size // 512),obfs_max_packet_size:($o.max_packet_size // 1200),disable_chrome_parrot:(.disable_chrome_parrot // false),bbr_profile:(.bbr_profile // ""),brutal_debug:(.brutal_debug // false),obfs_host:(.obfs_host // ""),masquerade:(.masquerade // ""),security:(.security // ""),flow:(.flow // ""),
       handshake_server:(.handshake_server // ""),handshake_port:(.handshake_port // 443),congestion_control:(.congestion_control // .quic_congestion_control // "cubic"),
       strict_mode:(.strict_mode // true),wildcard_sni:(.wildcard_sni // "off"),obfs_mode:(.obfs_mode // "none"),snell_version:(.snell_version // 5),snell_mode:(.snell_mode // "default"),
+      security:(.security // ""),up_mbps:(.up_mbps // 100),down_mbps:(.down_mbps // 100),hysteria_obfs:(if .protocol=="hysteria" then (.obfs // "") else "" end),
+      mode:(.mode // "direct"),target:(if .target_address then "\(.target_address):\(.target_port)" else "" end),mtu:(.mtu // 1420),
       metadata:(.metadata // {remark:"",region:"",purpose:"",line:"",tags:[]}),
       singbox:(.singbox // {inbound:{},outbound:{}})}' <<<"$node"
 }
@@ -51,6 +53,15 @@ node_add_from_defaults() {
       --disabled) disabled=1; shift;; *) die "模板创建不支持参数：$1";;
     esac
   done
+  local -a own=()
+  case "$protocol" in
+    vmess) protocol=vmess-std; own=(--security "$(jq -r '.security' <<<"$defaults")");;
+    hysteria) own=(--up-mbps "$(jq -r '.up_mbps' <<<"$defaults")" --down-mbps "$(jq -r '.down_mbps' <<<"$defaults")"); value=$(jq -r '.hysteria_obfs' <<<"$defaults"); [[ -z "$value" ]] || own+=(--obfs "$value");;
+    direct) own=(--mode "$(jq -r '.mode' <<<"$defaults")" --listen "$(jq -r '.listen' <<<"$defaults")"); value=$(jq -r '.target' <<<"$defaults"); [[ -z "$value" ]] || own+=(--target "$value")
+      value=$(jq -r '.network' <<<"$defaults"); [[ -z "$value" ]] || own+=(--network "$value");;
+    openvpn) own=(--network "$(jq -r '.network' <<<"$defaults")");;
+    wireguard) own=(--mtu "$(jq -r '.mtu' <<<"$defaults")");;
+  esac
   # Rebuild common overrides after parsing so no user value is silently lost.
   args=("$protocol" --id "$id" --name "$node_name" --port "$port" --sing-box-inbound-json "$inbound_json" --sing-box-outbound-json "$outbound_json")
   [[ -n "$address" ]] && args+=(--address "$address"); [[ -n "$domain" ]] && args+=(--domain "$domain")
@@ -61,7 +72,7 @@ node_add_from_defaults() {
     vless) args+=(--security "$(jq -r '.security' <<<"$defaults")"); [[ -n $(jq -r '.flow // ""' <<<"$defaults") ]] && args+=(--flow "$(jq -r '.flow' <<<"$defaults")"); [[ $(jq -r '.security' <<<"$defaults") != reality ]] || args+=(--handshake-server "$(jq -r '.handshake_server' <<<"$defaults")" --handshake-port "$(jq -r '.handshake_port' <<<"$defaults")");;
     naive) args+=(--network "$(jq -r '.network' <<<"$defaults")" --congestion-control "$(jq -r '.congestion_control' <<<"$defaults")");; shadowtls) args+=(--handshake-server "$(jq -r '.handshake_server' <<<"$defaults")" --handshake-port "$(jq -r '.handshake_port' <<<"$defaults")" --strict-mode "$(jq -r '.strict_mode' <<<"$defaults")" --wildcard-sni "$(jq -r '.wildcard_sni' <<<"$defaults")");; snell) args+=(--snell-version "$(jq -r '.snell_version' <<<"$defaults")" --snell-mode "$(jq -r '.snell_mode' <<<"$defaults")"); [[ $(jq -r '.snell_version' <<<"$defaults") != 5 ]] || args+=(--obfs "$(jq -r '.obfs_mode' <<<"$defaults")" --obfs-host "$(jq -r '.obfs_host' <<<"$defaults")");; tuic) args+=(--congestion-control "$(jq -r '.congestion_control' <<<"$defaults")");;
   esac
-  args+=(--remark "$remark" --region "$region" --purpose "$purpose" --line "$line" --tags "$tags")
+  args+=("${own[@]}" --remark "$remark" --region "$region" --purpose "$purpose" --line "$line" --tags "$tags")
   (( disabled == 0 )) || args+=(--disabled)
   node_add "${args[@]}"
 }

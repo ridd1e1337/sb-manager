@@ -7,7 +7,7 @@ Simplified example:
 ```json
 {
   "schema_version": 2,
-  "manager_version": "0.1.0-alpha.160",
+  "manager_version": "0.1.0-alpha.161",
   "settings": {
     "log_level": "info",
     "default_server_address": "edge.example.com",
@@ -150,6 +150,8 @@ It adds no state fields or migrations. Generated export files remain derived
 artifacts; Snell credentials and the schema version remain unchanged.
 
 Notification provider choice and thresholds are non-secret state. Telegram tokens/chat IDs and Webhook URLs live only in `secrets/notifications.json` with mode `0600`. Delivery deduplication and the last health report are runtime journals under `/var/lib/sb-manager/`.
+
+VPN server nodes (`wireguard`, `openvpn`, `masque`, `ikev2`, `sstp`) are rendered as sing-box `endpoints` and carry `subnet` (`10.x.y.0/24`, unique per machine). WireGuard adds `mtu`, OpenVPN `network`, MASQUE `path`, IKEv2 `ike_port` (500; `port` is 4500, where the traffic flows). The user ID is the login name. The OpenVPN server certificate and tls-crypt key are in the node secret; WireGuard users store their keys and fixed address.
 
 Snell nodes require a sing-box 1.14.0-rc.1 or newer core. `snell_version` is 5 or 6 (existing schema-v2 nodes normalize to 5; new nodes default to 5). Version 5 uses `obfs_mode`/`obfs_host` and exports a compatible v4 client; version 6 uses `snell_mode` (`default`, `unshaped`, or `unsafe-raw`) and requires sing-box 1.14.0-rc.2 or newer. Their protocol-level secret stores the server `psk`; each user secret stores a Snell `userkey`.
 

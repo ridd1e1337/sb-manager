@@ -16,7 +16,7 @@ node_port_in_state() {
   local kind=$1 port=$2 state=${3:-$SBM_STATE}
   jq -e --arg kind "$kind" --argjson port "$port" "$SBM_JQ_NODE_KINDS"'
     ($kind=="tcp" and ((.nginx_stream.enabled==true and .nginx_stream.port==$port) or any(.nginx_stream.routes[]?; .backend_port==$port)))
-    or any(.nodes[]? | select(.enabled==true); .port==$port and (kinds | index($kind)) != null)' "$state" >/dev/null
+    or any(.nodes[]? | select(.enabled==true); (.port==$port and (kinds | index($kind)) != null) or ($kind=="udp" and .ike_port==$port))' "$state" >/dev/null
 }
 
 node_auto_address() {

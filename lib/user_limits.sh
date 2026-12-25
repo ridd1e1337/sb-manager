@@ -177,6 +177,7 @@ _user_import() {
   protocol=$(jq -r '.protocol' <<<"$record")
   [[ "$protocol" == "$(jq -r '.protocol' <<<"$node")" ]] || die "协议不同：文件为 $protocol，目标节点为 $(jq -r '.protocol' <<<"$node")。"
   [[ "$protocol" != shadowsocks || $(jq -r '.method' <<<"$record") == $(jq -r '.method' <<<"$node") ]] || die 'Shadowsocks 加密方式不同，凭据不可复用。'
+  [[ "$protocol" != wireguard ]] || die 'WireGuard 用户地址属于原节点子网，请在目标节点新建用户。'
   [[ "$protocol" != snell && "$protocol" != shadowtls ]] || die "$protocol 的用户凭据与节点密钥绑定，请在目标节点新建用户。"
   user_id=${new_id:-$(jq -r '.user.id' <<<"$record")}
   validate_node_id "$user_id" || die "无效用户 ID：$user_id"

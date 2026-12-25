@@ -75,6 +75,11 @@ firewall_list_protocol_ports() {
     while IFS= read -r kind; do
       printf '%-18s %-18s %-8s %-6s %-8s %s\n' "$id" "$name" "$enabled" "${kind^^}" "$port" "$(jq -r '(.domain // .server_address // .client_address // "-")' <<<"$node")"
     done < <(node_transport_kinds "$node")
+    if declare -F node_extra_ports >/dev/null; then
+      while read -r port kind; do
+        [[ -z "$port" ]] || printf '%-18s %-18s %-8s %-6s %-8s %s\n' "$id" "$name" "$enabled" "${kind^^}" "$port" "$(jq -r '(.domain // .server_address // "-")' <<<"$node")"
+      done < <(node_extra_ports "$node")
+    fi
   done < <(state_list_nodes)
 }
 
@@ -89,6 +94,7 @@ firewall_collect_protocol_ports() {
       [[ -z "$route" ]] || port=$(jq -r '.nginx_stream.port' "$SBM_STATE")
     fi
     while IFS= read -r kind; do printf '%s\t%s\n' "$port" "$kind"; done < <(node_transport_kinds "$node")
+    if declare -F node_extra_ports >/dev/null; then node_extra_ports "$node"; fi
   done < <(state_list_nodes)
 }
 

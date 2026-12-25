@@ -37,7 +37,7 @@ _substore_remote_links() {
   # export while eligible nodes exist is a failure.
   [[ -s "$out" ]] && return 0
   jq -e 'any(.nodes[]?; .enabled and .substore_sync!="off" and
-      .protocol!="direct" and .protocol!="tunnel" and any(.users[]?; .enabled)) | not' "$SBM_STATE" >/dev/null ||
+      (.protocol|IN("direct","tunnel","wireguard","openvpn","masque","ikev2","sstp")|not) and any(.users[]?; .enabled)) | not' "$SBM_STATE" >/dev/null ||
     { log_error '本机节点的链接没有导出成功，中心 Sub-Store 保持原样。'; return 1; }
 }
 

@@ -144,6 +144,27 @@ ui_user_menu() {
   esac
 }
 
+ui_vpn_add() {
+  local choice protocol name domain='' address port network=udp
+  local -a args=()
+  printf '%s\n' '1. WireGuard（各系统都有官方应用）' '2. OpenVPN（各系统都有官方应用）' '3. IKEv2（手机和电脑系统自带，需 1.15 核心）' \
+    '4. SSTP（Windows 自带，需 1.15 核心）' '5. MASQUE（仅 sing-box 客户端，需 1.15 核心）' '0. 返回'
+  ui_menu_choice choice '选择 VPN 类型' 5
+  case "$choice" in 1) protocol=wireguard;; 2) protocol=openvpn;; 3) protocol=ikev2;; 4) protocol=sstp;; 5) protocol=masque;; *) return 0;; esac
+  prompt_value name '节点名称' "$(node_protocol_label "$protocol")" || return 1
+  case "$protocol" in ikev2|sstp|masque) ui_select_certificate_domain domain || { ui_cancel; return $?; }; args+=(--domain "$domain");; esac
+  prompt_value address '客户端连接地址' "$(ui_client_address_default "$domain")" || return 1
+  case "$protocol" in
+    wireguard) ui_prompt_port port udp 'UDP 端口' 51820 51821 443 8443 || return 1;;
+    openvpn)
+      if ! ui_use_recommended; then prompt_value network '传输（udp/tcp）' udp || return 1; fi
+      args+=(--network "$network"); ui_prompt_port port "$network" '端口' 1194 443 8443 9443 || return 1;;
+    ikev2) port=4500; printf 'IKEv2 固定使用 UDP 500 和 4500。\n';;
+    *) ui_prompt_port port tcp 'TCP 端口' 443 8443 9443 10443 || return 1;;
+  esac
+  ui_add_node_and_deliver "$protocol" --name "$name" --address "$address" --port "$port" "${args[@]}"
+}
+
 ui_add_node() {
   [[ ${SBM_DRY_RUN:-0} != 1 ]] || usage_die '添加节点不支持 --dry-run；请退出预览模式后再操作。'
   local choice domain address port name id obfs method security security_choice snell_obfs_choice snell_obfs_host snell_version_choice snell_mode_choice
@@ -162,9 +183,11 @@ ui_add_node() {
     '10. Snell v5/v6' \
     '11. SOCKS5 / HTTP / mixed 认证代理' \
     '12. VLESS + WebSocket + Cloudflare Tunnel' \
+    '13. VPN 服务器（WireGuard / OpenVPN / IKEv2 / SSTP / MASQUE）' \
     '0. 返回'
-  ui_menu_choice choice '选择协议' 12
+  ui_menu_choice choice '选择协议' 13
   case "$choice" in
+    13) ui_vpn_add;;
     12)
       prompt_value name '节点名称' 'VLESS WS Cloudflare'; prompt_value domain '固定 Tunnel 域名（Quick Tunnel 可留空）' ''; prompt_value address '客户端连接地址' "$(ui_client_address_default "$domain")"
       local args=(vless-ws-cf --name "$name")

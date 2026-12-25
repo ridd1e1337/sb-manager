@@ -51,6 +51,11 @@ node_protocol_label() {
     naive) printf 'NaiveProxy' ;;
     shadowtls) printf 'ShadowTLS v3' ;;
     snell) printf 'Snell' ;;
+    wireguard) printf 'WireGuard' ;;
+    openvpn) printf 'OpenVPN' ;;
+    masque) printf 'MASQUE' ;;
+    ikev2) printf 'IKEv2' ;;
+    sstp) printf 'SSTP' ;;
     *) printf '%s' "$1" ;;
   esac
 }
@@ -108,6 +113,7 @@ _node_add() {
   local id='' name='' port='' domain='' address='' address_supplied=0 address_source=auto path='' method='2022-blake3-aes-256-gcm' network='tcp' mux=true enabled=true obfs='' obfs_host='' obfs_min_packet_size=512 obfs_max_packet_size=1200 disable_chrome_parrot=false bbr_profile='' brutal_debug=false masquerade='' security='tls' flow='auto' handshake_server='' handshake_port=443 congestion_control='cubic' strict_mode=true wildcard_sni='off' snell_version=5 snell_mode=default realm_id='' realm_ip_version=0 realm_port_mapping=false inbound_json='{}' outbound_json='{}'
   local substore_sync=on remark='' region='' purpose='' line='' tags='' proxy_listen='127.0.0.1' proxy_listen_supplied=0 vless_listen='::'
   local security_supplied=0 up_mbps=100 down_mbps=100 direct_target='' direct_mode=direct network_supplied=0 ech_name='' public_port=''
+  local value vpn_subnet='' vpn_mtu=1420 ike_port=500 kind
   while (($#)); do
     case "$1" in
       --listen) proxy_listen=${2:?}; proxy_listen_supplied=1; shift 2;;
@@ -121,6 +127,7 @@ _node_add() {
       --up-mbps) up_mbps=${2:?}; shift 2;; --down-mbps) down_mbps=${2:?}; shift 2;;
       --target) direct_target=${2:?}; shift 2;; --mode) direct_mode=${2:?}; shift 2;;
       --ech) ech_name=${2:?}; shift 2;;
+      --subnet) vpn_subnet=${2:?}; shift 2;; --mtu) vpn_mtu=${2:?}; shift 2;;
       --flow) (($# >= 2)) || usage_die '缺少 flow 值；可显式传空字符串。'; flow=$2; shift 2;;
       --transport|--host|--service-name|--xhttp-mode|--tls-server-name|--fingerprint|--alpn|--allow-insecure|--pinned-cert-sha256|--verify-name|--packet-encoding|--vless-encryption|--vless-decryption|--transport-json|--tls-json|--sockopt-json|--fallbacks|--fallback-dest|--sniffing|--sniff-dest|--tcp-fast-open|--accept-proxy-protocol)
         usage_die "$1 不是 sing-box 节点参数；VLESS 传输与 TLS 细节请用 --sing-box-inbound-json/--sing-box-outbound-json。";;
@@ -302,6 +309,29 @@ _node_add() {
       secret=$(jq -n --arg userkey "$(random_password 24)" '{userkey:$userkey}')
       node_secret=$(jq -n --arg psk "$(random_password 24)" '{psk:$psk}')
       ;;
+    wireguard|wg|openvpn|masque|ikev2|sstp)
+      # VPN servers (protocols/vpn.sh).
+      protocol=$type; [[ "$protocol" != wg ]] || protocol=wireguard
+      base=$protocol; transport=udp; name=${name:-$(node_protocol_label "$protocol")}
+      [[ "$enabled" != true ]] || protocol_vpn_require_core "$protocol"
+      case "$protocol" in
+        wireguard) port=${port:-$(node_choose_port udp)}
+          [[ "$vpn_mtu" =~ ^[0-9]+$ ]] && (( vpn_mtu >= 1280 && vpn_mtu <= 1500 )) || die 'WireGuard MTU 须为 1280-1500。'
+          node_secret=$(vpn_keypair) || return 1;;
+        openvpn) port=${port:-1194}; (( network_supplied )) || network=udp
+          case "$network" in tcp|udp) transport=$network;; *) die 'OpenVPN network 必须是 tcp 或 udp。';; esac
+          node_secret=$(vpn_openvpn_secret) || return 1;;
+        ikev2) [[ -z "$port" || "$port" == 4500 ]] || die 'IKEv2 固定使用 UDP 500 和 4500，系统自带的客户端不能改端口。'
+          [[ -z "$public_port" || "$public_port" == none ]] || die 'IKEv2 固定使用 UDP 500 和 4500，不能另设公网端口。'
+          port=4500;;
+        *) port=${port:-443}; transport=tcp;;
+      esac
+      case "$protocol" in wireguard|openvpn) ;; *)
+        validate_domain "$domain" || die "$(node_protocol_label "$protocol") 需要有效的 --domain。";; esac
+      [[ "$protocol" != masque ]] || path=$(normalize_ws_path "${path:-/$(random_hex 12)}")
+      vpn_subnet=$(vpn_subnet "$vpn_subnet") || return 1
+      secret=$(vpn_user_secret "$(jq -n --arg p "$protocol" '{protocol:$p}')" "${vpn_subnet%.0/24}.2") || return 1
+      ;;
     *) die "不支持的协议：$type";;
   esac
   if [[ "$address_supplied" == 0 ]]; then
@@ -322,7 +352,7 @@ _node_add() {
     node_secret=$(jq -n --arg hs "$handshake_server" --argjson hp "$handshake_port" --argjson reality "$reality_secret" '$reality + {handshake_server:$hs,handshake_port:$hp}')
   fi
   if website_mux_managed && [[ "$transport" == tcp && "$port" == 443 ]]; then
-    case "$protocol" in anytls|trojan|vless|shadowtls|naive) port=$(node_choose_port tcp) || return 1;; esac
+    case "$protocol" in anytls|trojan|vless|shadowtls|naive|sstp|masque) port=$(node_choose_port tcp) || return 1;; esac
   fi
   validate_port "$port" || die "无效端口：$port"
   [[ -n "$id" ]] || id=$(state_unique_id "$base")
@@ -334,6 +364,11 @@ _node_add() {
   if [[ "$enabled" == true && -n "$transport" ]] && host_port_in_use "$transport" "$port"; then
     die "系统已有程序监听 ${port}/${transport^^}；请换端口或先停用冲突服务。"
   fi
+  # Protocols that listen on more than one socket.
+  while read -r kind value; do
+    [[ -n "$kind" && "$enabled" == true ]] || continue
+    if node_port_in_state "$kind" "$value" || host_port_in_use "$kind" "$value"; then die "${value}/${kind^^} 已被占用；请先停用占用它的节点或服务。"; fi
+  done < <(case "$protocol" in masque) printf 'udp %s\n' "$port";; ikev2) printf 'udp %s\n' "$ike_port";; esac)
   created_at=$(now_iso)
 
   case "$protocol" in
@@ -386,6 +421,13 @@ _node_add() {
     socks|http|mixed)
       node=$(jq -n --arg id "$id" --arg name "$name" --arg protocol "$protocol" --arg listen "$proxy_listen" --argjson port "$port" --arg address "$address" --arg now "$created_at" --argjson enabled "$enabled" '{id:$id,name:$name,protocol:$protocol,enabled:$enabled,listen:$listen,port:$port,server_address:$address,created_at:$now,users:[{id:"default",name:$name,enabled:true,created_at:$now}]}')
       ;;
+    wireguard|openvpn|masque|ikev2|sstp)
+      node=$(jq -n --arg id "$id" --arg name "$name" --arg protocol "$protocol" --argjson port "$port" --arg domain "$domain" --arg address "$address" \
+        --arg subnet "$vpn_subnet" --argjson mtu "$vpn_mtu" --arg network "$network" --arg path "$path" --argjson ike "$ike_port" --arg now "$created_at" --argjson enabled "$enabled" \
+        '{id:$id,name:$name,protocol:$protocol,enabled:$enabled,listen:"::",port:$port,server_address:$address,subnet:$subnet,created_at:$now,users:[{id:"default",name:$name,enabled:true,created_at:$now}]}
+         + (if $protocol=="wireguard" then {mtu:$mtu} elif $protocol=="openvpn" then {network:$network} else {domain:$domain} end)
+         + (if $protocol=="masque" then {path:$path} elif $protocol=="ikev2" then {ike_port:$ike} else {} end)')
+      ;;
     snell)
       node=$(jq -n --arg id "$id" --arg name "$name" --argjson port "$port" --arg address "$address" --argjson snell_version "$snell_version" --arg snell_mode "$snell_mode" --arg obfs_mode "$snell_obfs_mode" --arg obfs_host "$snell_obfs_host" --arg now "$created_at" --argjson enabled "$enabled" '{id:$id,name:$name,protocol:"snell",enabled:$enabled,listen:"::",port:$port,server_address:$address,snell_version:$snell_version,snell_mode:$snell_mode,obfs_mode:$obfs_mode,obfs_host:$obfs_host,created_at:$now,users:[{id:"default",name:$name,enabled:true,created_at:$now}]}')
       ;;
@@ -411,7 +453,7 @@ _node_add() {
   fi
   if [[ "$enabled" == true ]]; then
     case "$protocol" in
-      anytls|hysteria2|trojan|tuic|naive|hysteria) node_add_cert "$domain" || return 1;;
+      anytls|hysteria2|trojan|tuic|naive|hysteria|masque|ikev2|sstp) node_add_cert "$domain" || return 1;;
       vmess) [[ "$security" != tls ]] || node_add_cert "$domain" || return 1;;
       vless) [[ "$security" != tls ]] || node_add_cert "$domain" || return 1;;
     esac
@@ -470,7 +512,8 @@ _node_rotate() {
     tuic) new=$(jq -n --arg uuid "$(random_uuid)" --arg password "$(random_password 24)" '{uuid:$uuid,password:$password}') ;;
     vless) new=$(jq -n --arg uuid "$(random_uuid)" '{uuid:$uuid}') ;;
     socks|http|mixed|naive) new=$(jq -n --arg username "$(random_hex 12)" --arg password "$(random_password 24)" '{username:$username,password:$password}') ;;
-    shadowtls) new=$(node_user_generate_secret "$node" "$user_id") ;;
+    shadowtls|openvpn|masque|ikev2|sstp) new=$(node_user_generate_secret "$node" "$user_id") ;;
+    wireguard) new=$(vpn_user_secret "$node" "$(jq -r '.address' "$path")") || { rm -f "$backup"; return 1; } ;;
     snell)
       new=$(jq -n --arg userkey "$(random_password 24)" '{userkey:$userkey}')
       if ! protocol_snell_multiuser "$node"; then
@@ -509,12 +552,15 @@ _node_set() {
         jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|.substore_sync)=$v' "$candidate" >"$tmp" &&
           mv "$tmp" "$candidate" || { rm -f "$tmp" "$candidate"; return 1; };;
       --name) tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|.name)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
+      --mtu) [[ $(jq -r '.protocol' <<<"$node") == wireguard && "$value" =~ ^[0-9]+$ ]] && (( value >= 1280 && value <= 1500 )) || { rm -f "$candidate"; die '--mtu 只用于 WireGuard，须为 1280-1500。'; }
+        tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --argjson v "$value" '(.nodes[]|select(.id==$id)|.mtu)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
+      --port|--public-port) [[ $(jq -r '.protocol' <<<"$node") != ikev2 || "$value" =~ ^(4500|none|)$ ]] || { rm -f "$candidate"; die 'IKEv2 固定使用 UDP 500 和 4500，不能改端口。'; };;&
       --port) validate_port "$value" || die "无效端口：$value"; tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --argjson v "$value" '(.nodes[]|select(.id==$id)|.port)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
       --public-port) node=$(jq --arg id "$id" '.nodes[]|select(.id==$id)' "$candidate") && node=$(node_public_port_patch "$node" "$value") || { rm -f "$candidate"; return 1; }
         tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --argjson v "$node" '(.nodes[]|select(.id==$id))=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
       --address) validate_address "$value" || die "无效地址"; tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)) |= if (.protocol|endswith("-ws-cf")) then .client_address=$v else .server_address=$v | .server_address_source="manual" end' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
       --domain) validate_domain "$value" || die "无效域名：$value"; tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|.domain)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
-      --path) value=$(normalize_ws_path "$value"); tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|.ws_path)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
+      --path) value=$(normalize_ws_path "$value"); tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|if .protocol=="masque" then .path else .ws_path end)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
       --method) case "$value" in 2022-blake3-aes-128-gcm|2022-blake3-aes-256-gcm|2022-blake3-chacha20-poly1305) ;; *) rm -f "$candidate"; die "无效 Shadowsocks 2022 方法：$value";; esac; tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|.method)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
       --network) [[ "$value" == tcp || "$value" == udp ]] || { rm -f "$candidate"; die "network 必须是 tcp 或 udp"; }; tmp=$(mktemp "$SBM_RUN/edit.XXXXXX"); jq --arg id "$id" --arg v "$value" '(.nodes[]|select(.id==$id)|.network)=$v' "$candidate" >"$tmp"; mv "$tmp" "$candidate";;
       --obfs) [[ "$value" == salamander || "$value" == gecko || "$value" == none || "$value" == http || -z "$value" ]] || { rm -f "$candidate"; die "无效 obfs 类型"; }
@@ -619,6 +665,7 @@ node_user_generate_secret() {
     socks|http|mixed|naive) jq -n --arg username "$(random_hex 12)" --arg password "$(random_password 24)" '{username:$username,password:$password}' ;;
     shadowtls) jq -n --arg password "$(random_password 24)" --arg key "$(ss2022_key 2022-blake3-aes-128-gcm)" '{password:$password,shadowsocks_password:$key}' ;;
     snell) jq -n --arg userkey "$(random_password 24)" '{userkey:$userkey}' ;;
+    wireguard|openvpn|masque|ikev2|sstp) vpn_user_secret "$node" ;;
     *) die "协议暂不支持多用户：$protocol" ;;
   esac
 }

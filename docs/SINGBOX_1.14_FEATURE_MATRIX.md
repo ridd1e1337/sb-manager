@@ -14,6 +14,7 @@
 | Hysteria2 Gecko obfs | 添加节点 → Hysteria2 | `--obfs gecko --obfs-min-packet-size N --obfs-max-packet-size N` | 需要 1.14+ |
 | Hysteria2 Chrome QUIC 指纹开关 | 添加节点 → Hysteria2 | `--disable-chrome-parrot` | 需要 1.14+ |
 | Hysteria2 BBR profile / Brutal debug | 添加节点 → Hysteria2 | `--bbr-profile`、`--brutal-debug` | 需要 1.14+ |
+| WireGuard、OpenVPN 服务器 | 添加节点 → VPN 服务器 | `sb node add wireguard`、`sb node add openvpn` | OpenVPN 需要 1.14+ |
 | Optimistic DNS、DNS timeout | sing-box 设置 → DNS 缓存与查询超时 | `sb settings dns ...` | 需要 1.14+，1.13 自动省略字段 |
 | TUN DNS mode/address | 完整客户端配置导出 | `sb export config --mode tun --tun-dns-mode ...` | 需要 1.14+，1.13 保持旧格式 |
 | Hysteria Realm rendezvous service | Hysteria Realm 菜单 | `sb realm enable|disable|status|show-token`；Hysteria2 使用 `--realm-id` | 需要 1.14+ |
@@ -30,7 +31,6 @@
 
 ## 需要独立数据模型，暂未接入节点面板
 
-- OpenVPN Server endpoint：需要地址池、TLS/静态密钥、推送路由/DNS、UDP NAT 和客户端用户体系，属于完整 VPN 服务而不是普通代理入站。
 - OpenConnect Client、OpenVPN Client：是出站端点，应该进入单独的出站/链路模型，而不是服务端节点列表。
 - Network namespace、Bridge、L3 forwarding、UDP NAT 参数：需要主机网络命名空间和权限编排，必须单独设计安全策略。
 - TLS spoof：客户端功能，需要 `CAP_NET_RAW`/`CAP_NET_ADMIN` 或管理员权限；项目不会在服务器安装时默认授予这些能力。

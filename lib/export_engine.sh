@@ -21,7 +21,7 @@ _node_share_uri() {
     trojan) protocol_trojan_share "$node" "$secret" ;;
     vmess) protocol_vmess_std_share "$node" "$secret" ;;
     hysteria) protocol_hysteria_share "$node" "$secret" "$node_secret" ;;
-    direct) return 1 ;;
+    direct|wireguard|openvpn|masque|ikev2|sstp) return 1 ;;
     tuic) protocol_tuic_share "$node" "$secret" ;;
     vless) protocol_vless_share "$node" "$secret" "$node_secret" ;;
     socks|http|mixed) protocol_proxy_share "$node" "$secret" ;;
@@ -57,6 +57,7 @@ node_client_outbound() {
     naive) outbound=$(protocol_naive_client_outbound "$node" "$secret") ;;
     shadowtls) outbound=$(protocol_shadowtls_client_outbound "$node" "$secret" "$node_secret" "$tag") || return 1 ;;
     snell) outbound=$(protocol_snell_client_outbound "$node" "$secret" "$node_secret") ;;
+    wireguard|openvpn|masque|ikev2|sstp) outbound=$(protocol_vpn_client "$node" "$secret" "$node_secret") || return 1 ;;
     *) die "不支持导出的协议：$protocol" ;;
   esac
   [[ -n "$outbound" ]] || return 1
@@ -116,15 +117,37 @@ export_substore_links() {
     else log_warn "Sub-Store 链接已排除无法用分享链接表达的节点：$id/$user_id；请使用 sing-box 客户端配置。"
       # Remember why, so status and the node list can say which nodes are missing from the subscription.
       reason=$( { node_substore_line "$id" "$user_id" >/dev/null; } 2>&1 | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/^\[[A-Z ]*\] *//' | awk 'NF' | tail -n 1) || true
-      # port forwards have no client at all: nothing is missing from the subscription
-      [[ $(jq -r '.protocol' <<<"$node") =~ ^(direct|tunnel)$ ]] || printf '%s\t%s\t%s\n' "$id" "$user_id" "${reason:-分享链接无法表达这个节点}" >>"$excluded"
+      printf '%s\t%s\t%s\n' "$id" "$user_id" "${reason:-分享链接无法表达这个节点}" >>"$excluded"
     fi
+  # Port forwards have no client, and a VPN account belongs to one device:
+  # neither is missing from the subscription.
   done < <(jq -r --arg scope "${2:-local}" '.nodes[]? | select(.enabled==true)
+    | select(.protocol|IN("direct","wireguard","openvpn","masque","ikev2","sstp")|not)
     | select($scope!="remote" or .substore_sync!="off")
     | . as $n | .users[] | select(.enabled==true) | [$n.id, .id, ($n|tojson)] | join("\u001f")' "$SBM_STATE")
   chmod 0600 "$tmp" "$excluded"
   mv "$tmp" "$output"
   mv "$excluded" "$(dirname "$output")/substore.excluded"
+}
+
+# A VPN node is delivered as the file or the account its own client asks for.
+node_vpn_share() {
+  local node=$1 user_id=$2 secret=$3 node_secret=$4 qr=$5 out_dir=$6 id protocol profile file
+  id=$(jq -r '.id' <<<"$node"); protocol=$(jq -r '.protocol' <<<"$node")
+  profile=$(protocol_vpn_profile "$node" "$secret" "$node_secret") || return 1
+  file="$out_dir/$(protocol_vpn_file "$protocol")"
+  (umask 077; printf '%s\n' "$profile" >"$file") || return 1; chmod 0600 "$file"
+  printf '\n%s%s（节点/用户：%s/%s）%s\n\n%s\n\n' "$C_BOLD" "$(node_protocol_label "$protocol")" "$id" "$user_id" "$C_RESET" "$profile"
+  [[ "$protocol" != openvpn ]] || printf '用户名：%s\n密码：%s\n\n' "$user_id" "$(jq -r '.password' <<<"$secret")"
+  protocol_vpn_hint "$protocol"
+  if [[ "$protocol" == wireguard && "$qr" == 1 ]] && command_exists qrencode; then qrencode -t ANSIUTF8 <<<"$profile"; fi
+  printf '已保存：%s\n' "$file"
+  rm -f "$out_dir/client.json" "$out_dir/mihomo.json" "$out_dir/mihomo.yaml"
+  if export_node_client_config "$id" "$user_id" "$out_dir/client.json" >/dev/null 2>&1; then printf 'sing-box 客户端配置：%s\n' "$out_dir/client.json"; fi
+  if [[ "$protocol" == wireguard ]] && export_mihomo_client_config "$out_dir/mihomo.json" "$id" "$user_id" >/dev/null 2>&1; then
+    cp "$out_dir/mihomo.json" "$out_dir/mihomo.yaml" && chmod 0600 "$out_dir/mihomo.yaml"
+    printf 'mihomo 客户端配置（Clash Verge/FlClash）：%s\n' "$out_dir/mihomo.yaml"
+  fi
 }
 
 node_share() {
@@ -140,6 +163,7 @@ node_share() {
   node_secret='{}'; [[ ! -r $(state_secret_path "$id") ]] || node_secret=$(state_get_secret "$id")
   out_dir="$SBM_EXPORTS/nodes/$id/$user_id"; mkdir -p "$out_dir"; chmod 0700 "$out_dir" 2>/dev/null || true
   rm -f "$out_dir/surge.conf" "$out_dir/mihomo.json" "$out_dir/mihomo.yaml"
+  if protocol_is_vpn "$protocol"; then node_vpn_share "$node" "$user_id" "$secret" "$node_secret" "$qr" "$out_dir"; return $?; fi
   if [[ "$protocol" == snell ]]; then
     if native=$(protocol_snell_surge_share "$node" "$secret" "$node_secret"); then
       printf '%s\n' "$native" >"$out_dir/surge.conf"; chmod 0600 "$out_dir/surge.conf"
@@ -217,6 +241,7 @@ node_share_all() (
   while IFS= read -r node; do
     id=$(jq -r '.id' <<<"$node")
     protocol=$(jq -r '.protocol' <<<"$node")
+    if protocol_is_vpn "$protocol"; then printf 'VPN 节点 %s 请单独导出：sb share %s\n' "$id" "$id"; continue; fi
     while IFS= read -r user_id; do
       if uri=$(node_share_uri "$id" "$user_id"); then
         printf '%s\n' "$uri" >>"$tmp" || return 1
@@ -285,14 +310,15 @@ export_client_config() {
     route=$(jq -n --arg final "$final" '{default_domain_resolver:"dns-local",final:$final}')
   fi
   tmp=$(mktemp "$(dirname "$output")/.client-config.XXXXXX") || return 1
-  if ! jq -n --argjson dns "$dns" --argjson inbounds "$inbounds" --argjson route "$route" --argjson outbounds "$outbounds" '{
+  if ! jq -n --argjson dns "$dns" --argjson inbounds "$inbounds" --argjson route "$route" --argjson outbounds "$outbounds" --argjson vpn '["wireguard","openvpn-client","masque-client","ikev2-client","sstp-client"]' '
+    ([$outbounds[]|select(.type|IN($vpn[]))]) as $endpoints | {
     "$schema":"https://sing-box.sagernet.org/schema.json",
     log:{level:"info",timestamp:true},
     dns:$dns,
     inbounds:$inbounds,
-    outbounds:($outbounds + [{type:"direct",tag:"direct"}]),
+    outbounds:([$outbounds[]|select(.type|IN($vpn[])|not)] + [{type:"direct",tag:"direct"}]),
     route:$route
-  }' >"$tmp"; then rm -f "$tmp"; return 1; fi
+  } + (if ($endpoints|length)>0 then {endpoints:$endpoints} else {} end)' >"$tmp"; then rm -f "$tmp"; return 1; fi
   if ! core_validate_config "$tmp"; then rm -f "$tmp"; return 1; fi
   chmod 0600 "$tmp" && mv -f "$tmp" "$output" || { rm -f "$tmp"; return 1; }
   log_ok "已导出 $mode 模式 sing-box 客户端配置：$output"
@@ -306,6 +332,11 @@ node_mihomo_client_outbound() {
   [[ -n "$node" ]] || return 1
   [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[]|select(.enabled)|.id) // empty' <<<"$node")
   [[ -n "$user_id" ]] || return 1
+  if [[ $(jq -r '.protocol' <<<"$node") == wireguard ]]; then
+    if declare -F nginx_stream_public_node >/dev/null 2>&1; then node=$(nginx_stream_public_node "$node"); fi
+    protocol_vpn_mihomo "$node" "$(state_get_user_secret "$id" "$user_id")" "$(state_get_secret "$id")" "$(jq -r '.name' <<<"$node") [$id/$user_id]"
+    return $?
+  fi
   outbound=$(node_client_outbound "$id" "$user_id") || return 1
   if [[ $(jq -r 'type' <<<"$outbound") == array ]]; then log_warn "mihomo 导出暂不转换复合协议节点：$id。"; return 1; fi
   if ! result=$(jq -c --arg name "$(jq -r '.name' <<<"$node") [$id/$user_id]" -f "$SBM_LIB/libexec/singbox_to_mihomo.jq" <<<"$outbound" 2>&1); then

@@ -9,10 +9,12 @@ node_transport_kinds() {
   case "$protocol" in
     vmess-ws-cf|vless-ws-cf|anytls|trojan|shadowtls|snell|http|socks|mixed) printf 'tcp\n' ;;
     vless) printf 'tcp\n' ;;
-    hysteria2|tuic|hysteria) printf 'udp\n' ;;
+    hysteria2|tuic|hysteria|wireguard|ikev2) printf 'udp\n' ;;
     vmess) printf 'tcp\n' ;;
     direct) case "$(jq -r '.network // ""' <<<"$node")" in tcp) printf 'tcp\n';; udp) printf 'udp\n';; *) printf 'tcp\nudp\n';; esac ;;
-    naive) jq -r '.network // "tcp"' <<<"$node" ;;
+    sstp) printf 'tcp\n' ;;
+    masque) printf 'tcp\nudp\n' ;;
+    naive|openvpn) jq -r '.network // "tcp"' <<<"$node" ;;
     shadowsocks)
       network=$(jq -r '.network // "tcp"' <<<"$node")
       case "$network" in tcp) printf 'tcp\n';; udp) printf 'udp\n';; *) printf 'tcp\nudp\n';; esac
@@ -21,13 +23,17 @@ node_transport_kinds() {
   esac
 }
 
+# IKEv2 negotiates on a second port before the traffic moves to `port`.
+node_extra_ports() { jq -r 'select(.protocol=="ikev2")|"\(.ike_port)\tudp"' <<<"$1"; }
+
 # jq definition shared by validation, port reservation and status: the
 # sockets (tcp/udp) a node listens on, mirroring node_transport_kinds.
 SBM_JQ_NODE_KINDS='
     def kinds:
-      if .protocol|IN("hysteria2","tuic","hysteria") then ["udp"]
+      if .protocol|IN("hysteria2","tuic","hysteria","wireguard","ikev2") then ["udp"]
+      elif .protocol=="masque" then ["tcp","udp"]
       elif .protocol=="direct" then ((.network // "") | if .=="tcp" then ["tcp"] elif .=="udp" then ["udp"] else ["tcp","udp"] end)
-      elif .protocol=="naive" then [.network // "tcp"]
+      elif .protocol|IN("naive","openvpn") then [.network // "tcp"]
       elif .protocol=="shadowsocks" then ((.network // "tcp") | if .=="tcp" then ["tcp"] elif .=="udp" then ["udp"] else ["tcp","udp"] end)
       else ["tcp"] end;
 '
@@ -80,7 +86,8 @@ validate_state_semantics() {
     ( [ (if $mux then {key:"tcp:\(.nginx_stream.port)", owner:"TCP/SNI 复用入口", port:.nginx_stream.port, kind:"tcp"} else empty end),
         (.nodes[]? | select(.enabled==true) | . as $n | ([$routes[] | select(.node_id==$n.id)] | first) as $r |
           (if $mux and $r != null then $r.backend_port else $n.port end) as $port |
-          kinds[] | {key:"\(.):\($port)", owner:$n.id, port:$port, kind:.}) ]
+          kinds[] | {key:"\(.):\($port)", owner:$n.id, port:$port, kind:.}),
+        (.nodes[]? | select(.enabled==true and .protocol=="ikev2") | {key:"udp:\(.ike_port)", owner:.id, port:.ike_port, kind:"udp"}) ]
       | (group_by(.key)[] | select(length>1) | ["E","端口冲突：\(.[1].owner) 与 \(.[0].owner) 同时占用 \(.[1].port)/\(.[1].kind|ascii_upcase)。"] | tab),
         (if ($root.realm.enabled // false) then (map(select(.key=="tcp:\($root.realm.port)")) | first) as $c
            | if $c then ["E","Realm 端口冲突：\($c.owner) 已占用 \($root.realm.port)/TCP。"] | tab else empty end else empty end) ),
@@ -89,13 +96,17 @@ validate_state_semantics() {
     ( .nodes[]? | . as $n |
       (if (.id|test("^[a-z0-9][a-z0-9._-]{0,47}$")|not) then ["E","节点 ID 不规范：\(.id)"]|tab else empty end),
       (if (.port|type)!="number" or .port<1 or .port>65535 then ["E","节点 \(.id) 的端口无效：\(.port)"]|tab else empty end),
-      (if (.protocol|IN("vmess-ws-cf","vless-ws-cf","shadowsocks","anytls","hysteria2","trojan","tuic","vless","naive","shadowtls","snell","socks","http","mixed","vmess","hysteria","direct")|not)
+      (if (.protocol|IN("vmess-ws-cf","vless-ws-cf","shadowsocks","anytls","hysteria2","trojan","tuic","vless","naive","shadowtls","snell","socks","http","mixed","vmess","hysteria","direct","wireguard","openvpn","masque","ikev2","sstp")|not)
         then ["E","节点 \(.id) 使用未知协议：\(.protocol)"]|tab else empty end),
       ([.users[]?.id] | if length != (unique|length) then ["E","节点 \($n.id) 存在重复用户 ID。"]|tab else empty end),
       ( select(.enabled==true) |
         (if (.protocol|endswith("-ws-cf")|not) then ["A",.id,(.server_address // "")]|tab else empty end),
         (if .protocol=="snell" then ["V","1.14.0-rc.1","Snell 需要 sing-box 1.14.0-rc.1 或更高版本核心。"]|tab else empty end),
         (if .protocol=="snell" and ((.snell_version // 5)==6) then ["V","1.14.0-rc.2","Snell v6 需要 sing-box 1.14.0-rc.2 或更高版本核心。"]|tab else empty end),
+        (if .protocol=="openvpn" then ["V","1.14.0","OpenVPN 需要 sing-box 1.14.0 或更高版本核心。"]|tab
+         elif .protocol=="masque" then ["V","1.15.0-alpha.7","MASQUE 需要 sing-box 1.15.0-alpha.7 或更高版本核心。"]|tab
+         elif .protocol=="ikev2" then ["V","1.15.0-beta.1","IKEv2 需要 sing-box 1.15.0-beta.1 或更高版本核心。"]|tab
+         elif .protocol=="sstp" then ["V","1.15.0-beta.2","SSTP 需要 sing-box 1.15.0-beta.2 或更高版本核心。"]|tab else empty end),
         (if .protocol=="hysteria2" and ((.obfs.type // "")=="gecko" or (.disable_chrome_parrot // false) or ((.bbr_profile // "")!="") or (.brutal_debug // false))
           then ["V","1.14.0-rc.1","当前 Hysteria2 配置包含 1.14+ 功能，需要 sing-box 1.14.0-rc.1 或更高版本核心。"]|tab else empty end),
         (if .protocol=="hysteria2" and (.realm_enabled // false) then
@@ -104,10 +115,10 @@ validate_state_semantics() {
          else empty end),
         (if ([.users[]? | select(.enabled==true)]|length)==0 and (all(.users[]?; .limits.suspended!=null or .enabled)|not)
           then ["E","启用节点 \(.id) 至少需要一个启用用户。"]|tab else empty end),
-        (if (.protocol|IN("anytls","hysteria2","trojan","tuic","naive","hysteria")) or ((.protocol|IN("vless","vmess")) and .security=="tls")
+        (if (.protocol|IN("anytls","hysteria2","trojan","tuic","naive","hysteria","masque","ikev2","sstp")) or ((.protocol|IN("vless","vmess")) and .security=="tls")
           then ["C",.id,(.domain // "")]|tab else empty end),
         (.users[]? | select(.enabled==true) | ["U",$n.id,.id]|tab),
-        (if (.protocol|IN("hysteria2","snell","shadowtls")) or (.protocol=="vless" and .security=="reality") or (.protocol=="hysteria" and (.obfs // "")!="") then ["S",.id]|tab else empty end),
+        (if (.protocol|IN("hysteria2","snell","shadowtls","wireguard","openvpn")) or (.protocol=="vless" and .security=="reality") or (.protocol=="hysteria" and (.obfs // "")!="") then ["S",.id]|tab else empty end),
         (if (.protocol|IN("snell","shadowtls")) and ((.credential_revision // 0)!=1)
           then ["E","节点 \(.id) 的安全凭据尚未迁移，请通过 sb 命令初始化状态。"]|tab else empty end) ) )
   ' "$state")
@@ -143,6 +154,7 @@ render_inbound_for_node() {
     naive) rendered=$(protocol_naive_render "$node" "$credentials") ;;
     shadowtls) rendered=$(protocol_shadowtls_render "$node" "$credentials" "$node_secret") ;;
     snell) rendered=$(protocol_snell_render "$node" "$credentials" "$node_secret") ;;
+    wireguard|openvpn|masque|ikev2|sstp) rendered=$(protocol_vpn_render "$node" "$credentials" "$node_secret") ;;
     *) die "未知协议：$protocol" ;;
   esac
   override=$(singbox_node_override "$node" inbound)
@@ -237,7 +249,7 @@ render_config_from_state() {
     [[ -n "${core_version:-}" ]] || core_version=$(core_current_version || true)
     if version_ge "$core_version" 1.14.0-alpha.1; then http_clients=true; fi
   fi
-  jq -n --argjson routing "$routing" --arg cache "$SBM_VAR/sing-box/cache.db" --argjson http_clients "$http_clients" --argjson metered_proxies "$(jq '[.nodes[]|select(.enabled and .traffic.enabled and (.protocol|IN("socks","mixed")))|"in-"+.id]' "$state")" --arg level "$log_level" --arg strategy "$strategy" --argjson inbounds "$inbounds" --argjson api_enabled "$api_enabled" \
+  jq -n --argjson routing "$routing" --arg cache "$SBM_VAR/sing-box/cache.db" --argjson http_clients "$http_clients" --argjson vpn_types "$SBM_JQ_VPN_TYPES" --argjson metered_proxies "$(jq '[.nodes[]|select(.enabled and .traffic.enabled and (.protocol|IN("socks","mixed")))|"in-"+.id]' "$state")" --arg level "$log_level" --arg strategy "$strategy" --argjson inbounds "$inbounds" --argjson api_enabled "$api_enabled" \
     --argjson mux "$mux_config" \
     --arg secret "$api_secret" --argjson api_port "$api_port" --argjson dashboard "$dashboard" --arg dashboard_path "$SBM_VAR/dashboard" \
     --argjson dns_advanced "$dns_advanced" --argjson dns_optimistic "$dns_optimistic" --arg dns_optimistic_timeout "$dns_optimistic_timeout" --arg dns_timeout "$dns_timeout" \
@@ -273,7 +285,9 @@ render_config_from_state() {
     else . end
   # Outbounds, WARP endpoints, groups, rules and DNS from `sb outbound/route`.
   | .outbounds += $routing.outbounds
-  | if ($routing.endpoints|length)>0 then .endpoints=$routing.endpoints else . end
+  # VPN servers are endpoints too; both kinds share one list.
+  | ([.inbounds[]|select(.type|IN($vpn_types[]))] + $routing.endpoints) as $endpoints
+  | if ($endpoints|length)>0 then .endpoints=$endpoints | .inbounds |= map(select(.type|IN($vpn_types[])|not)) else . end
   | .route.rules=((.route.rules // []) + $routing.rules)
   | if (.route.rules|length)==0 then del(.route.rules) else . end
   | .route.final=$routing.final

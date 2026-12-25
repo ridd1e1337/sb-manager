@@ -278,7 +278,8 @@ state_validate_schema() {
       type == "object"
       and (.id | string and test("^[a-z0-9][a-z0-9._-]{0,47}$"))
       and (.name | nonempty and (explode | all(.[]; . >= 32 and . != 127)))
-      and (.protocol | IN("vmess-ws-cf", "vless-ws-cf", "shadowsocks", "anytls", "hysteria2", "trojan", "tuic", "vless", "naive", "shadowtls", "snell", "socks", "http", "mixed", "vmess", "hysteria", "direct"))
+      and (.protocol | IN("vmess-ws-cf", "vless-ws-cf", "shadowsocks", "anytls", "hysteria2", "trojan", "tuic", "vless", "naive", "shadowtls", "snell", "socks", "http", "mixed", "vmess", "hysteria", "direct",
+        "wireguard", "openvpn", "masque", "ikev2", "sstp"))
       and (.enabled | type == "boolean")
       and (.listen | nonempty)
       and (.port | port)
@@ -337,6 +338,13 @@ state_validate_schema() {
         ((.mode // "direct") | IN("direct", "redirect", "tproxy"))
         and ((.network // "") | IN("", "tcp", "udp"))
         and (if (.mode // "direct")=="direct" then (.target_address | nonempty) and (.target_port | port) else true end)
+      elif .protocol | IN("wireguard", "openvpn", "masque", "ikev2", "sstp") then
+        (.server_address | string) and (.subnet | string and test("^10\\.[0-9]{1,3}\\.[0-9]{1,3}\\.0/24$"))
+        and (if .protocol == "wireguard" then (.mtu | type == "number" and . >= 1280 and . <= 1500)
+          elif .protocol == "openvpn" then (.network | IN("tcp", "udp"))
+          else (.domain | nonempty) end)
+        and (if .protocol == "masque" then (.path | nonempty and startswith("/"))
+          elif .protocol == "ikev2" then (.ike_port | port) else true end)
       elif .protocol == "tuic" then
         (.domain | nonempty) and (.server_address | string)
         and (.congestion_control | IN("cubic", "new_reno", "bbr"))
@@ -518,7 +526,11 @@ singbox_service_reconcile() {
 
 # sing-box watches certificate_path and key_path and reloads them itself, so a
 # renewal needs no restart.
-core_cert_updated() { return 0; }
+core_cert_updated() {
+  # The IKEv2 server is the exception: it reads its certificate only at start.
+  jq -e --arg d "$1" 'any(.nodes[]?; .enabled and .protocol=="ikev2" and .domain==$d)' "$SBM_STATE" >/dev/null || return 0
+  service_restart "$SBM_SERVICE"
+}
 
 runtime_services_reconcile() {
   local singbox_changed=${1:-1}

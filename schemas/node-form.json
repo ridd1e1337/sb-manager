@@ -1614,6 +1614,40 @@
      "required": true
     }
    ]
+  },
+  "vpn_network": {
+   "label": "传输",
+   "kind": "radio",
+   "group": "proto",
+   "flag": "--network",
+   "empty_label": "UDP（更快）",
+   "options": [
+    {
+     "value": "tcp",
+     "label": "TCP（UDP 被限制时用）"
+    }
+   ],
+   "from": "network",
+   "from_map": {
+    "udp": ""
+   },
+   "edit_empty": "udp"
+  },
+  "subnet": {
+   "label": "子网",
+   "kind": "text",
+   "group": "proto",
+   "flag": "--subnet",
+   "placeholder": "10.x.y.0/24，留空随机",
+   "from": "subnet",
+   "edit": "no"
+  },
+  "mtu": {
+   "label": "MTU",
+   "kind": "number",
+   "group": "proto",
+   "flag": "--mtu",
+   "from": "mtu"
   }
  },
  "json_flags": {
@@ -2362,6 +2396,105 @@
     "tcp_keepalive",
     "tcp_keepalive_interval",
     "udp_timeout"
+   ]
+  },
+  {
+   "type": "wireguard",
+   "label": "WireGuard",
+   "state": "wireguard",
+   "note": "VPN 服务器。用官方 WireGuard 应用导入；每个用户同时只能一台设备使用。",
+   "fields": [
+    "enable",
+    "name",
+    {
+     "key": "port",
+     "auto": true
+    },
+    "total",
+    "reset_day",
+    "expiry",
+    "cred_auto",
+    "subnet",
+    {
+     "key": "mtu",
+     "value": 1420
+    }
+   ]
+  },
+  {
+   "type": "openvpn",
+   "label": "OpenVPN",
+   "state": "openvpn",
+   "note": "VPN 服务器，不需要域名。用官方 OpenVPN 应用导入配置文件，用户名是用户 ID。需要 sing-box 1.14 核心。",
+   "fields": [
+    "enable",
+    "name",
+    {
+     "key": "port",
+     "value": 1194
+    },
+    "total",
+    "reset_day",
+    "expiry",
+    "password",
+    "vpn_network",
+    "subnet"
+   ]
+  },
+  {
+   "type": "ikev2",
+   "label": "IKEv2",
+   "state": "ikev2",
+   "note": "VPN 服务器。iPhone、Mac、Windows、Android 系统自带，不用装应用。固定使用 UDP 500 和 4500，防火墙都要放行。需要 sing-box 1.15 核心（目前是预览版，在「系统」里切换预览通道后更新核心）。",
+   "fields": [
+    "enable",
+    "name",
+    "total",
+    "reset_day",
+    "expiry",
+    "password",
+    "subnet",
+    "domain"
+   ]
+  },
+  {
+   "type": "sstp",
+   "label": "SSTP",
+   "state": "sstp",
+   "note": "VPN 服务器。Windows 系统自带，不用装应用。需要 sing-box 1.15 核心（目前是预览版，在「系统」里切换预览通道后更新核心）。",
+   "fields": [
+    "enable",
+    "name",
+    {
+     "key": "port",
+     "value": 443
+    },
+    "total",
+    "reset_day",
+    "expiry",
+    "password",
+    "subnet",
+    "domain"
+   ]
+  },
+  {
+   "type": "masque",
+   "label": "MASQUE",
+   "state": "masque",
+   "note": "VPN 服务器，看起来像普通 HTTPS / HTTP3 网站。目前只有 sing-box 1.15 客户端支持。需要 sing-box 1.15 核心（目前是预览版，在「系统」里切换预览通道后更新核心）。",
+   "fields": [
+    "enable",
+    "name",
+    {
+     "key": "port",
+     "value": 443
+    },
+    "total",
+    "reset_day",
+    "expiry",
+    "password",
+    "subnet",
+    "domain"
    ]
   }
  ],
