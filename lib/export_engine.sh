@@ -11,6 +11,8 @@ _node_share_uri() {
   [[ -n "$user_id" ]] || die "节点没有启用用户：$id"
   user=$(state_get_user "$id" "$user_id"); secret=$(jq -s '.[0]+.[1]' <(printf '%s\n' "$user") <(state_get_user_secret "$id" "$user_id"))
   [[ ! -r $(state_secret_path "$id") ]] || node_secret=$(state_get_secret "$id")
+  # A chain leaves from another machine, so its link carries the chain's own name.
+  [[ "$user_id" != chain-* ]] || node=$(jq -c --argjson u "$user" '.name=$u.name' <<<"$node")
   protocol=$(jq -r '.protocol' <<<"$node")
   case "$protocol" in
     vmess-ws-cf) protocol_vmess_share "$node" "$secret" "$node_secret" ;;

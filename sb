@@ -165,6 +165,7 @@ sb_help_full() {
   sb routing [--json]              查看出站、分组、分流规则与默认出口
   sb outbound add TAG --json JSON|@FILE [--via TAG] | remove TAG | test [TAG]   sing-box 原生出站（--via 链式）
   sb outbound sub add NAME URL [--prefix P] [--type urltest|selector|none] | list | refresh [NAME] | remove NAME
+  sb chain set ID --hops -|JSON|@FILE [--node 入口节点] [--name 名称] | list | hop [NODE] | test ID | remove ID   链式代理：入口节点的专用用户依次经过其他机器
   sb warp [--tag warp] --register | --private-key KEY --address-v4 IP [--address-v6 IP] [--reserved a,b,c]
   sb balancer set TAG --outbounds a,b [--type urltest|selector] | remove TAG   出站分组（urltest 自动选最快）
   sb route add [--node ID] [--user NODE:USER] [--domain domain:x|geosite:cn] [--ip CIDR|geoip:cn] [--network tcp|udp] [--port P] --to OUTBOUND|GROUP|block
@@ -243,7 +244,7 @@ sb_help_full() {
 EOF_HELP
 }
 
-SBM_HELP_TOPICS='status node panel quick user share export subscription substore tunnel cert traffic notify health tcp bbr hy2 network vps firewall mux caddy maintenance settings core openlist reality update cloudflared deps acme api realm config routing outbound balancer route warp dns tools logs restart uninstall'
+SBM_HELP_TOPICS='status node panel quick user share export subscription substore tunnel cert traffic notify health tcp bbr hy2 network vps firewall mux caddy maintenance settings core openlist reality update cloudflared deps acme api realm config routing outbound balancer route chain warp dns tools logs restart uninstall'
 
 sb_help_overview() {
   cat <<EOF_OVERVIEW
@@ -265,7 +266,7 @@ sb-manager ${SBM_VERSION}：状态驱动的 sing-box 多协议管理器
 流量与监控：  traffic  notify  health  probe
 网络调优：    tcp  bbr  hy2  network
 服务器与网站：vps  firewall  mux  caddy  openlist  reality  maintenance  settings
-分流与出站：  routing  outbound  warp  balancer  route  dns  tools
+分流与出站：  routing  outbound  chain  warp  balancer  route  dns  tools
 核心与维护：  core  cloudflared  deps  acme  api  realm  config
 重启与卸载：  restart  uninstall
 
@@ -548,6 +549,7 @@ main() {
       ;;
     outbound|balancer|group|route) singbox_routing_cli "$@" ;;
     routing) singbox_routing_cli show "${2:-}" ;;
+    chain) shift; singbox_chain_cli "$@" ;;
     warp) shift; singbox_warp_cli "$@" ;;
     tools) shift; tools_cli "$@" ;;
     dns) shift; singbox_dns_cli "$@" ;;

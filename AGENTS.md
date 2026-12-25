@@ -27,6 +27,10 @@ For every completed change, increment `VERSION`, synchronize the fallback and cu
 
 Treat backups, exports, API tokens, node credentials, and private keys as secrets. Never commit generated configs or runtime data. Verify downloaded artifacts and retain least-privilege service settings. Ordinary installation and node operations must not automatically alter host firewalls. Explicit VPS initialization (`sb vps init` or installer `--init-vps`) installs Caddy/UFW/Fail2ban and opens 22/TCP, 80/TCP, 443/TCP and 443/UDP while preserving the current SSH port and existing rules.
 
+## Chains
+
+`sb chain` (`lib/singbox_routing.sh`) is what the panel's 「线路」 page builds a chain proxy with. It keeps no state of its own: outbounds `chain-ID-N`, the user `chain-ID` and one `user` rule. Links of such a user carry the user's name (`_node_share_uri`), which the Sub-Store naming script recognises. sing-box only; xray-manager has no counterpart.
+
 ## Files Shared With xray-manager
 
 The modules listed in `shared-files.txt` do not depend on the proxy core and exist once: here. `./sync-shared.sh` writes the copy in `../xraymanager`, replacing only the product names (`sb-manager` → `xray-manager`, the word `sb` → `xm`); `./sync-shared.sh --check` reports copies that differ.

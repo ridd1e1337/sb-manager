@@ -416,3 +416,131 @@ singbox_outbound_test() (
   done <<<"$tags"
   return "$failed"
 )
+
+# Chains: traffic of one dedicated user of an existing node leaves through
+# other machines, one after the other. Nothing new is kept in the state: the
+# hops are ordinary outbounds chain-ID-1..N (each going through the one before
+# it), the user is chain-ID and one routing rule ties them together, all
+# written in a single transaction so the core reloads once.
+SINGBOX_CHAIN_HOPS='["shadowsocks","anytls","vless","trojan","vmess","hysteria2","tuic","hysteria"]'
+SINGBOX_CHAIN_ENTRIES='["vless","anytls","hysteria2","trojan","tuic","vmess","hysteria","shadowsocks"]'
+
+singbox_chain_nodes() {
+  # Shadowsocks in its old single-user form cannot take another user without changing the links already handed out.
+  jq -c --argjson order "$1" --arg entry "$2" '
+    [.nodes[]? | select(.enabled==true) | . as $n | ($order|index($n.protocol)) as $rank | select($rank!=null)
+      | select(any(.users[]?; .enabled==true))
+      | select($entry!="1" or .protocol!="shadowsocks" or .credential_mode=="multi")
+      | {id,name,protocol,rank:$rank,off:($entry=="1" and .substore_sync=="off")}]
+    | sort_by(.off,.rank) | map(del(.rank,.off))' "$SBM_STATE"
+}
+
+# The node of this machine that another machine should connect to, as a sing-box outbound (carries credentials).
+singbox_chain_hop() {
+  local want=${1:-} nodes id outbound
+  nodes=$(singbox_chain_nodes "$SINGBOX_CHAIN_HOPS" 0) || return 1
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    outbound=$(node_client_outbound "$id" 2>/dev/null) || continue
+    jq -e 'type=="object" and ((.server // "")!="")' <<<"$outbound" >/dev/null 2>&1 || continue
+    jq -c --arg id "$id" --argjson o "$outbound" 'first(.[]|select(.id==$id)) + {outbound:($o|del(.tag))}' <<<"$nodes"
+    return 0
+  done < <(jq -r --arg w "$want" '.[].id | select($w=="" or .==$w)' <<<"$nodes")
+  if [[ -n "$want" ]]; then log_error "节点 $want 不能用作中转。"
+  else log_error '这台机器没有能用作中转的节点，请先添加一个（如 Shadowsocks、AnyTLS 或 VLESS）。'; fi
+  return 1
+}
+
+_singbox_chain_drop() {
+  # jq program: the state without chain $id
+  printf '%s' '.routing=(.routing // {outbounds:[],groups:[],rules:[]})
+    | .routing.outbounds=[(.routing.outbounds // [])[]|select(.tag|test("^chain-"+$id+"-[0-9]+$")|not)]
+    | .routing.rules=[(.routing.rules // [])[]|select(((.user // "")|endswith(":chain-"+$id))|not)]
+    | .nodes=[.nodes[]|if .id==$keep then . else .users=[.users[]|select(.id!="chain-"+$id)] end]'
+}
+
+_singbox_chain_forget_users() {
+  local id=$1 keep=$2 nid
+  shift 2
+  for nid in "$@"; do
+    [[ "$nid" != "$keep" ]] || continue
+    rm -f -- "$(state_user_secret_path "$nid" "chain-$id")"; rm -rf -- "$SBM_EXPORTS/nodes/$nid/chain-$id"
+  done
+}
+
+_singbox_chain_set() {
+  local id=$1 node_id=$2 name=$3 hops=$4 nodes node outbounds candidate secret count old
+  jq -e 'type=="array" and length>0 and length<=6 and all(.[]; type=="object" and (.type|type=="string") and ((.server // "")!=""))' <<<"$hops" >/dev/null 2>&1 \
+    || { log_error '中转列表须为 1-6 个 sing-box 出站。'; return 1; }
+  nodes=$(singbox_chain_nodes "$SINGBOX_CHAIN_ENTRIES" 1) || return 1
+  [[ -n "$node_id" ]] || node_id=$(jq -r '.[0].id // empty' <<<"$nodes")
+  [[ -n "$node_id" ]] || { log_error '这台机器没有能用作入口的节点，请先添加一个（如 VLESS Reality 或 Hysteria2）。'; return 1; }
+  jq -e --arg id "$node_id" 'any(.[]; .id==$id)' <<<"$nodes" >/dev/null || { log_error "节点 $node_id 不能用作入口。"; return 1; }
+  jq -e --arg id "$node_id" --arg uid "chain-$id" --arg name "$name" 'any(.nodes[]|select(.id==$id)|.users[]; .id!=$uid and .name==$name)|not' "$SBM_STATE" >/dev/null \
+    || { log_error "节点 $node_id 已有同名用户：$name"; return 1; }
+  node=$(state_get_node "$node_id")
+  mapfile -t old < <(jq -r --arg uid "chain-$id" '.nodes[]|select(any(.users[]?; .id==$uid))|.id' "$SBM_STATE")
+  if ! state_user_exists "$node_id" "chain-$id"; then
+    secret=$(node_user_generate_secret "$node" "chain-$id") || return 1
+    state_write_user_secret "$node_id" "chain-$id" "$secret" || return 1
+  fi
+  outbounds=$(singbox_outbounds_read | jq -c --arg id "$id" --argjson hops "$hops" '
+    with_entries(select(.key|test("^chain-"+$id+"-[0-9]+$")|not))
+    + ([$hops|to_entries[]|{key:"chain-\($id)-\(.key+1)",value:(.value|del(.tag,.detour))}]|from_entries)') || return 1
+  count=$(jq length <<<"$hops")
+  candidate=$(state_candidate) || return 1
+  jq --arg id "$id" --arg keep "$node_id" --arg name "$name" --arg now "$(now_iso)" --argjson hops "$hops" --argjson n "$count" "$(_singbox_chain_drop)"'
+    | .routing.outbounds += [$hops|to_entries[]|{tag:"chain-\($id)-\(.key+1)",type:.value.type,via:(if .key==0 then null else "chain-\($id)-\(.key)" end)}]
+    | .routing.rules = [{user:"\($keep):chain-\($id)",outbound:"chain-\($id)-\($n)"}] + .routing.rules
+    | (.nodes[]|select(.id==$keep)|.users) |= (if any(.[]; .id=="chain-"+$id) then map(if .id=="chain-"+$id then .name=$name|.enabled=true else . end)
+        else . + [{id:("chain-"+$id),name:$name,enabled:true,created_at:$now}] end)' "$SBM_STATE" >"$candidate" || { rm -f "$candidate"; return 1; }
+  singbox_outbounds_write "$outbounds" || { rm -f "$candidate"; return 1; }
+  if ! apply_candidate_state "$candidate" "chain-$id"; then rm -f "$candidate"; return 1; fi
+  rm -f "$candidate"
+  _singbox_chain_forget_users "$id" "$node_id" "${old[@]}"
+  log_ok "链式代理已生效：$name（入口节点 $node_id，经过 $count 台机器）"
+}
+
+_singbox_chain_remove() {
+  local id=$1 outbounds candidate old
+  singbox_chain_list | jq -e --arg id "$id" 'any(.[]; .id==$id)' >/dev/null || { log_ok "链式代理不存在：$id"; return 0; }
+  mapfile -t old < <(jq -r --arg uid "chain-$id" '.nodes[]|select(any(.users[]?; .id==$uid))|.id' "$SBM_STATE")
+  outbounds=$(singbox_outbounds_read | jq -c --arg id "$id" 'with_entries(select(.key|test("^chain-"+$id+"-[0-9]+$")|not))') || return 1
+  candidate=$(state_candidate) || return 1
+  jq --arg id "$id" --arg keep '' "$(_singbox_chain_drop)" "$SBM_STATE" >"$candidate" || { rm -f "$candidate"; return 1; }
+  singbox_outbounds_write "$outbounds" || { rm -f "$candidate"; return 1; }
+  if ! apply_candidate_state "$candidate" "chain-remove-$id"; then rm -f "$candidate"; return 1; fi
+  rm -f "$candidate"
+  _singbox_chain_forget_users "$id" '' "${old[@]}"
+  log_ok "已删除链式代理：$id"
+}
+
+singbox_chain_list() {
+  jq '(.routing // {}) as $r | [.nodes[]? as $n | $n.users[]? | select(.id|startswith("chain-")) | (.id|ltrimstr("chain-")) as $id
+    | {id:$id,name,node:$n.id,user:.id,protocol:$n.protocol,enabled:(.enabled and $n.enabled),
+       hops:[($r.outbounds // [])[]|select(.tag|test("^chain-"+$id+"-[0-9]+$"))|.type]}]' "$SBM_STATE"
+}
+
+singbox_chain_cli() {
+  local action=${1:-list} id=${2:-} node='' name='' hops=''
+  case "$action" in set|remove|test) [[ "$id" =~ ^[a-z0-9]{1,16}$ ]] || usage_die "用法：sb chain $action ID（1-16 位小写字母或数字）";; esac
+  case "$action" in
+    list) singbox_chain_list;;
+    hop) require_root; singbox_chain_hop "$id";;
+    test) require_root; singbox_outbound_test "$(jq -r --arg id "$id" '[(.routing.outbounds // [])[].tag|select(test("^chain-"+$id+"-[0-9]+$"))]|last // ("chain-"+$id)' "$SBM_STATE")";;
+    remove) require_root; with_state_transaction chain _singbox_chain_remove "$id";;
+    set)
+      shift 2
+      while (($#)); do
+        case "$1" in
+          --node) node=${2:?}; shift 2;; --name) name=${2:?}; shift 2;;
+          --hops) hops=${2:?}; shift 2;;
+          *) usage_die "未知参数：$1";;
+        esac
+      done
+      [[ -n "$hops" ]] || usage_die '用法：sb chain set ID --hops -|JSON|@FILE [--node 入口节点] [--name 名称]'
+      if [[ "$hops" == - ]]; then hops=$(cat); else hops=$(node_json_argument "$hops") || return 1; fi
+      require_root; with_state_transaction chain _singbox_chain_set "$id" "$node" "${name:-chain-$id}" "$hops";;
+    *) usage_die '用法：sb chain list|hop|set|test|remove ...';;
+  esac
+}
