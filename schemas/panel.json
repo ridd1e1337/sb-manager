@@ -65,6 +65,7 @@
          "--user",
          "{row.user}"
         ],
+        "view": "share",
         "show": true
        },
        {

@@ -2125,6 +2125,7 @@
   {
    "type": "snell",
    "label": "Snell",
+   "min_core": "1.14.0-rc.1",
    "fields": [
     "enable",
     "name",
@@ -2425,6 +2426,7 @@
    "type": "openvpn",
    "label": "OpenVPN",
    "state": "openvpn",
+   "min_core": "1.14.0",
    "note": "VPN 服务器，不需要域名。用官方 OpenVPN 应用导入配置文件，用户名是用户 ID。需要 sing-box 1.14 核心。",
    "fields": [
     "enable",
@@ -2445,6 +2447,7 @@
    "type": "ikev2",
    "label": "IKEv2",
    "state": "ikev2",
+   "min_core": "1.15.0-beta.1",
    "note": "VPN 服务器。iPhone、Mac、Windows、Android 系统自带，不用装应用。固定使用 UDP 500 和 4500，防火墙都要放行。需要 sing-box 1.15 核心（目前是预览版，在「系统」里切换预览通道后更新核心）。",
    "fields": [
     "enable",
@@ -2461,6 +2464,7 @@
    "type": "sstp",
    "label": "SSTP",
    "state": "sstp",
+   "min_core": "1.15.0-beta.2",
    "note": "VPN 服务器。Windows 系统自带，不用装应用。需要 sing-box 1.15 核心（目前是预览版，在「系统」里切换预览通道后更新核心）。",
    "fields": [
     "enable",
@@ -2481,6 +2485,7 @@
    "type": "masque",
    "label": "MASQUE",
    "state": "masque",
+   "min_core": "1.15.0-alpha.7",
    "note": "VPN 服务器，看起来像普通 HTTPS / HTTP3 网站。目前只有 sing-box 1.15 客户端支持。需要 sing-box 1.15 核心（目前是预览版，在「系统」里切换预览通道后更新核心）。",
    "fields": [
     "enable",

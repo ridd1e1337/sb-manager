@@ -73,6 +73,40 @@ node_share_uri() {
   printf '%s\n' "$uri"
 }
 
+# node_share_json ID [USER]: what `share` prints and saves, as data for the web
+# panel: the link, settings to type by hand, and every client file's content.
+node_share_json() {
+  local id=$1 user_id=${2:-} node protocol text dir err rc=0 uri='' note='' fields='[]' files='[]' entry name label
+  node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
+  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true) | .id) // empty' <<<"$node")
+  [[ -n "$user_id" ]] || die "节点没有启用用户：$id"
+  err=$(mktemp) || return 1
+  protocol=$(jq -r '.protocol' <<<"$node"); dir="$SBM_EXPORTS/nodes/$id/$user_id"
+  if [[ "$protocol" == direct ]]; then text='端口转发节点没有客户端配置：连接这台机器的端口就会转到目标。'
+  else text=$(node_share "$id" 0 "$user_id" 2>"$err") || rc=$?; fi
+  if (( rc )); then cat "$err" >&2; rm -f -- "$err"; return "$rc"; fi
+  rm -f -- "$err"
+  if [[ "$protocol" != tunnel && "$protocol" != direct ]]; then
+    [[ ! -r "$dir/share.txt" ]] || uri=$(<"$dir/share.txt")
+    for entry in 'surge.conf|Surge' 'wireguard.conf|WireGuard' 'client.ovpn|OpenVPN' 'mihomo.yaml|mihomo / FlClash' 'client.json|sing-box' 'xray-client.json|Xray'; do
+      name=${entry%%|*}; label=${entry#*|}
+      [[ -s "$dir/$name" ]] || continue
+      files=$(jq -c --arg name "$name" --arg title "$label" --rawfile text "$dir/$name" '. + [{name:$name,"label":$title,text:$text}]' <<<"$files") || return 1
+    done
+    if [[ -s "$dir/vpn.txt" ]]; then
+      fields=$(jq -Rsc 'split("\n") | map(select(contains("：")) | split("：") | {"label":.[0],value:(.[1:]|join("："))})' "$dir/vpn.txt") || return 1
+    elif [[ "$protocol" == openvpn ]]; then
+      fields=$(state_get_user_secret "$id" "$user_id" | jq -c --arg user "$user_id" '[{"label":"用户名",value:$user},{"label":"密码",value:.password}]') || return 1
+    fi
+    if declare -F protocol_vpn_hint >/dev/null 2>&1; then note=$(protocol_vpn_hint "$protocol"); fi
+  fi
+  jq -n --argjson node "$node" --arg user "$user_id" --arg uri "$uri" --arg note "$note" --arg text "$text" --argjson fields "$fields" --argjson files "$files" '
+    {id:$node.id, name:($node.name // $node.id), protocol:$node.protocol, user:$user,
+     users:[$node.users[] | select(.enabled==true) | {id, name:(.name // .id)}],
+     uri:$uri, note:$note, fields:$fields, files:$files,
+     text:($text | gsub("\u001b\\[[0-9;]*m"; "") | gsub("^\\s+|\\s+$"; ""))}'
+}
+
 # Exported client files hold credentials: remove those of nodes and users
 # that no longer exist (deleted, or dropped by a rollback).
 export_prune_orphans() {
