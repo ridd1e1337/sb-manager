@@ -43,6 +43,7 @@ lib/tunnel.sh
 lib/tunnel_routes.sh
 lib/ui.sh
 lib/uninstall.sh
+lib/unlock.sh
 lib/vps.sh
 lib/website_mux.sh
 libexec/caddy_apt.py

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.164
+
+- 新增 `sb unlock`：检测这台机器能不能用 ChatGPT、Claude、Gemini、Netflix、YouTube Premium、TikTok。
+- `sb chain set … --domains 网站,网站`：只让这些网站从另一台机器出去，其余流量不变。
+- 有按域名的分流规则时，客户端只发 IP 的 80/443 连接也会先识别域名再匹配。
+
 ## 0.1.0-alpha.163
 
 - 新增链式代理 `sb chain`：给现有节点加一个专用用户，它的流量依次经过其他机器再出去；不用开新端口，一次写入只重载一次核心，原有用户不受影响。面板的「线路」页用它一键建成。

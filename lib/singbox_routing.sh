@@ -87,7 +87,11 @@ singbox_routing_render() {
                                   else {type:"selector", tag, outbounds, default:.outbounds[0]} end]),
       endpoints: [$custom[] | select(.type=="wireguard")],
       rules: ((if ($r.domain_strategy // "AsIs")=="IPIfNonMatch" and any($rules[]; .ip_cidr or .ip_is_private or ((.rule_set // [])|any(startswith("geoip-"))))
-               then [{action:"resolve"}] else [] end) + $rules
+               then [{action:"resolve"}] else [] end)
+             # A client that resolved the name itself sends only an address: read the name from its first packet.
+             + (if any($rules[]; .domain_suffix or .domain or .domain_keyword or .domain_regex or ((.rule_set // [])|any(startswith("geosite-"))))
+                then [{ip_cidr:["0.0.0.0/0","::/0"],port:[80,443],action:"sniff",timeout:"300ms"}] else [] end)
+             + $rules
              + (if (($r.default // {}).outbound // "")=="block" then [{action:"reject"}] else [] end)),
       rule_set: $rule_set,
       final: ((($r.default // {}).outbound // "direct") | if .=="block" then "direct" else . end),
@@ -455,7 +459,7 @@ _singbox_chain_drop() {
   # jq program: the state without chain $id
   printf '%s' '.routing=(.routing // {outbounds:[],groups:[],rules:[]})
     | .routing.outbounds=[(.routing.outbounds // [])[]|select(.tag|test("^chain-"+$id+"-[0-9]+$")|not)]
-    | .routing.rules=[(.routing.rules // [])[]|select(((.user // "")|endswith(":chain-"+$id))|not)]
+    | .routing.rules=[(.routing.rules // [])[]|select((((.user // "")|endswith(":chain-"+$id)) or ((.outbound // "")|test("^chain-"+$id+"-[0-9]+$")))|not)]
     | .nodes=[.nodes[]|if .id==$keep then . else .users=[.users[]|select(.id!="chain-"+$id)] end]'
 }
 
@@ -501,6 +505,33 @@ _singbox_chain_set() {
   log_ok "链式代理已生效：$name（入口节点 $node_id，经过 $count 台机器）"
 }
 
+# Only some websites take the detour: whatever this machine carries for the
+# domains leaves through the hops. The rule comes after the chains' own users
+# (their traffic always goes the whole way) and before every other rule.
+_singbox_chain_domains() {
+  local id=$1 domains=$2 name=$3 hops=$4 outbounds candidate count old
+  jq -e 'type=="array" and length>0 and length<=6 and all(.[]; type=="object" and (.type|type=="string") and ((.server // "")!=""))' <<<"$hops" >/dev/null 2>&1 \
+    || { log_error '中转列表须为 1-6 个 sing-box 出站。'; return 1; }
+  [[ ${#domains} -le 4000 && "$domains" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(,[a-z0-9]([a-z0-9.-]*[a-z0-9])?)*$ ]] || { log_error '网站须为小写域名，多个用逗号分隔。'; return 1; }
+  mapfile -t old < <(jq -r --arg uid "chain-$id" '.nodes[]|select(any(.users[]?; .id==$uid))|.id' "$SBM_STATE")
+  outbounds=$(singbox_outbounds_read | jq -c --arg id "$id" --argjson hops "$hops" '
+    with_entries(select(.key|test("^chain-"+$id+"-[0-9]+$")|not))
+    + ([$hops|to_entries[]|{key:"chain-\($id)-\(.key+1)",value:(.value|del(.tag,.detour))}]|from_entries)') || return 1
+  count=$(jq length <<<"$hops")
+  candidate=$(state_candidate) || return 1
+  jq --arg id "$id" --arg keep '' --arg domains "$domains" --argjson hops "$hops" --argjson n "$count" "$(_singbox_chain_drop)"'
+    | .routing.outbounds += [$hops|to_entries[]|{tag:"chain-\($id)-\(.key+1)",type:.value.type,via:(if .key==0 then null else "chain-\($id)-\(.key)" end)}]
+    | def own: ((.user // "")|test(":chain-"));
+      .routing.rules = [.routing.rules[]|select(own)]
+        + [{domain:($domains|split(",")|map("domain:"+.)|join(",")),outbound:"chain-\($id)-\($n)"}]
+        + [.routing.rules[]|select(own|not)]' "$SBM_STATE" >"$candidate" || { rm -f "$candidate"; return 1; }
+  singbox_outbounds_write "$outbounds" || { rm -f "$candidate"; return 1; }
+  if ! apply_candidate_state "$candidate" "chain-$id"; then rm -f "$candidate"; return 1; fi
+  rm -f "$candidate"
+  _singbox_chain_forget_users "$id" '' "${old[@]}"
+  log_ok "分流已生效：$name（经过 $count 台机器）"
+}
+
 _singbox_chain_remove() {
   local id=$1 outbounds candidate old
   singbox_chain_list | jq -e --arg id "$id" 'any(.[]; .id==$id)' >/dev/null || { log_ok "链式代理不存在：$id"; return 0; }
@@ -518,11 +549,14 @@ _singbox_chain_remove() {
 singbox_chain_list() {
   jq '(.routing // {}) as $r | [.nodes[]? as $n | $n.users[]? | select(.id|startswith("chain-")) | (.id|ltrimstr("chain-")) as $id
     | {id:$id,name,node:$n.id,user:.id,protocol:$n.protocol,enabled:(.enabled and $n.enabled),
-       hops:[($r.outbounds // [])[]|select(.tag|test("^chain-"+$id+"-[0-9]+$"))|.type]}]' "$SBM_STATE"
+       hops:[($r.outbounds // [])[]|select(.tag|test("^chain-"+$id+"-[0-9]+$"))|.type]}]
+    + [($r.rules // [])[] | select(.user==null and (.domain // "")!="" and ((.outbound // "")|test("^chain-[a-z0-9]+-[0-9]+$")))
+      | (.outbound|capture("^chain-(?<i>[a-z0-9]+)-").i) as $id
+      | {id:$id,domains:(.domain|split(",")|map(ltrimstr("domain:"))),hops:[($r.outbounds // [])[]|select(.tag|test("^chain-"+$id+"-[0-9]+$"))|.type]}]' "$SBM_STATE"
 }
 
 singbox_chain_cli() {
-  local action=${1:-list} id=${2:-} node='' name='' hops=''
+  local action=${1:-list} id=${2:-} node='' name='' hops='' domains=''
   case "$action" in set|remove|test) [[ "$id" =~ ^[a-z0-9]{1,16}$ ]] || usage_die "用法：sb chain $action ID（1-16 位小写字母或数字）";; esac
   case "$action" in
     list) singbox_chain_list;;
@@ -534,13 +568,15 @@ singbox_chain_cli() {
       while (($#)); do
         case "$1" in
           --node) node=${2:?}; shift 2;; --name) name=${2:?}; shift 2;;
-          --hops) hops=${2:?}; shift 2;;
+          --hops) hops=${2:?}; shift 2;; --domains) domains=${2:?}; shift 2;;
           *) usage_die "未知参数：$1";;
         esac
       done
-      [[ -n "$hops" ]] || usage_die '用法：sb chain set ID --hops -|JSON|@FILE [--node 入口节点] [--name 名称]'
+      [[ -n "$hops" ]] || usage_die '用法：sb chain set ID --hops -|JSON|@FILE [--node 入口节点] [--name 名称] [--domains 网站,网站]'
       if [[ "$hops" == - ]]; then hops=$(cat); else hops=$(node_json_argument "$hops") || return 1; fi
-      require_root; with_state_transaction chain _singbox_chain_set "$id" "$node" "${name:-chain-$id}" "$hops";;
+      require_root
+      if [[ -n "$domains" ]]; then with_state_transaction chain _singbox_chain_domains "$id" "$domains" "${name:-$id}" "$hops"; return $?; fi
+      with_state_transaction chain _singbox_chain_set "$id" "$node" "${name:-chain-$id}" "$hops";;
     *) usage_die '用法：sb chain list|hop|set|test|remove ...';;
   esac
 }

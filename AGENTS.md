@@ -29,7 +29,7 @@ Treat backups, exports, API tokens, node credentials, and private keys as secret
 
 ## Chains
 
-`sb chain` (`lib/singbox_routing.sh`) is what the panel's 「线路」 page builds a chain proxy with. It keeps no state of its own: outbounds `chain-ID-N`, the user `chain-ID` and one `user` rule. Links of such a user carry the user's name (`_node_share_uri`), which the Sub-Store naming script recognises. sing-box only; xray-manager has no counterpart.
+`sb chain` (`lib/singbox_routing.sh`) is what the panel's 「线路」 page builds a chain proxy with. It keeps no state of its own: outbounds `chain-ID-N`, the user `chain-ID` and one `user` rule. With `--domains` there is no user: one `domain` rule sends those sites through the hops, placed after the chains' `user` rules and before all others. Links of such a user carry the user's name (`_node_share_uri`), which the Sub-Store naming script recognises. sing-box only; xray-manager has no counterpart.
 
 ## Files Shared With xray-manager
 
