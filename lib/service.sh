@@ -203,6 +203,22 @@ service_try_restart() {
   service_exists "$unit" && service_restart "$unit"
 }
 
+# What a running service depends on: its unit, its program (path, inode, size,
+# time) and the given files. Compare a sum taken before an update with one taken
+# after it: a restart, which cuts every connection, is only needed when they differ.
+service_inputs_sum() {
+  local unit=$1 binary=$2 path
+  shift 2
+  path=$(service_file_path "$unit") || return 1
+  binary=$(readlink -f "$binary" 2>/dev/null || true)
+  {
+    cat -- "$path" 2>/dev/null || true
+    printf '\0%s\0' "$binary"
+    [[ -z "$binary" ]] || stat -c '%i %s %Y' "$binary" 2>/dev/null || true
+    for path in "$@"; do printf '\0%s\0' "$path"; cat -- "$path" 2>/dev/null || true; done
+  } | sha256sum | awk '{print $1}'
+}
+
 service_reset_failed() {
   local unit=$1
   [[ ${SBM_SKIP_INIT:-0} != 1 ]] || return 0

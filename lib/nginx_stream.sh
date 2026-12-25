@@ -227,10 +227,21 @@ EOF_UNIT
 
 nginx_stream_prepare_transition() {
   [[ ${SBM_SKIP_INIT:-0} == 1 ]] && return 0
+  # The entrance keeps its port: leave it running, nginx_stream_reconcile reloads it.
+  if mux_uses_nginx "$SBM_STATE" && mux_uses_nginx "$1" \
+    && [[ $(jq -r '.nginx_stream.port' "$SBM_STATE") == "$(jq -r '.nginx_stream.port' "$1")" ]]; then return 0; fi
   if service_exists "$SBM_NGINX_STREAM_SERVICE" && service_active "$SBM_NGINX_STREAM_SERVICE"; then
     service_stop "$SBM_NGINX_STREAM_SERVICE"
     if service_active "$SBM_NGINX_STREAM_SERVICE"; then log_error '原 Nginx 复用入口无法停止，取消切换。'; return 1; fi
   fi
+}
+
+# Old workers finish their connections after a reload.
+nginx_stream_reload() {
+  case "$(init_system)" in
+    systemd) systemctl reload "$SBM_NGINX_STREAM_SERVICE" ;;
+    *) "$SBM_NGINX_STREAM_BIN" -s reload -c "$SBM_NGINX_STREAM_CONFIG" ;;
+  esac
 }
 
 nginx_stream_reconcile() {
@@ -243,18 +254,23 @@ nginx_stream_reconcile() {
     fi
     return 0
   fi
-  local backend
+  local backend program config
   backend=$(effective_init_system)
   [[ "$backend" == systemd || "$backend" == openrc ]] || { log_error 'Nginx Stream 复用需要 systemd 或 OpenRC。'; return 1; }
   nginx_stream_install_dependencies || return 1
   mkdir -p "$SBM_NGINX_STREAM_RUNTIME_DIR" "$(dirname "$SBM_NGINX_STREAM_CONFIG")"
   chown "$SBM_SERVICE_USER":"$SBM_SERVICE_USER" "$SBM_NGINX_STREAM_RUNTIME_DIR" 2>/dev/null || true
   chmod 0750 "$SBM_NGINX_STREAM_RUNTIME_DIR" 2>/dev/null || true
+  program=$(service_inputs_sum "$SBM_NGINX_STREAM_SERVICE" "$SBM_NGINX_STREAM_BIN") || return 1
+  config=$(sha256sum "$SBM_NGINX_STREAM_CONFIG" 2>/dev/null || true)
   nginx_stream_write_service "$backend" || return 1
   nginx_stream_write_config "$SBM_STATE" || return 1
   service_reload_manager
   service_enable "$SBM_NGINX_STREAM_SERVICE"
-  if service_active "$SBM_NGINX_STREAM_SERVICE"; then service_restart "$SBM_NGINX_STREAM_SERVICE"; else service_start "$SBM_NGINX_STREAM_SERVICE"; fi
+  if ! service_active "$SBM_NGINX_STREAM_SERVICE"; then service_start "$SBM_NGINX_STREAM_SERVICE"
+  elif [[ "$program" != "$(service_inputs_sum "$SBM_NGINX_STREAM_SERVICE" "$SBM_NGINX_STREAM_BIN")" ]]; then service_restart "$SBM_NGINX_STREAM_SERVICE"
+  elif [[ "$config" != "$(sha256sum "$SBM_NGINX_STREAM_CONFIG")" ]]; then nginx_stream_reload || service_restart "$SBM_NGINX_STREAM_SERVICE"
+  fi
   service_wait_active "$SBM_NGINX_STREAM_SERVICE" 20 2 || { service_failure_report "$SBM_NGINX_STREAM_SERVICE"; return 1; }
 }
 

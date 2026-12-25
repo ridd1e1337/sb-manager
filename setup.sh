@@ -16,6 +16,7 @@ KEEP_CORE=0
 INSTALL_PROFILE=${SBM_INSTALL_PROFILE:-minimal}
 INSTALL_CLOUDFLARED=${SBM_INSTALL_CLOUDFLARED:-0}
 INIT_VPS=0
+SETUP_CORE_TOUCHED=0
 SETUP_MUTATED=0
 SETUP_ROLLBACK_DIR=''
 SETUP_CORE_TARGET=''
@@ -83,7 +84,7 @@ setup_rollback_on_error() {
       else rm -f "$SBM_CONFIG" || restore_rc=1; fi
     fi
     if declare -F runtime_services_reconcile >/dev/null 2>&1; then
-      service_reload_manager && runtime_services_reconcile || restore_rc=1
+      service_reload_manager && runtime_services_reconcile "$SETUP_CORE_TOUCHED" || restore_rc=1
     elif command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload >/dev/null 2>&1 || restore_rc=1; fi
     if (( restore_rc == 0 )); then rm -rf -- "$SETUP_ROLLBACK_DIR"
     else
@@ -556,6 +557,10 @@ BACKEND=$(init_system 2>/dev/null || true)
 
 printf '[3/7] 创建低权限服务用户和数据目录…\n'
 SETUP_CORE_TARGET=$(readlink -f "$SBM_SING_BOX_BIN" 2>/dev/null || true)
+# Compared after the update: whatever did not change keeps running.
+SETUP_CORE_SUM=$(service_inputs_sum "$SBM_SERVICE" "$SBM_CORE_BIN" || true)
+SETUP_CONFIG_SUM=$(sha256sum "$SBM_CONFIG" 2>/dev/null || true)
+SETUP_TUNNEL_SUM=$(tunnel_inputs_sum || true)
 if [[ -z "$SETUP_ROLLBACK_DIR" && -s "$SBM_STATE" ]]; then
   mkdir -p "$PROGRAM_BACKUP_ROOT"
   SETUP_ROLLBACK_DIR=$(mktemp -d "$PROGRAM_BACKUP_ROOT/program-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
@@ -632,15 +637,6 @@ fi
 printf '[6/7] 生成配置与 %s 服务…\n' "$BACKEND"
 if [[ "$NO_START" == 1 ]]; then SBM_SKIP_INIT=1 state_init; else state_init; fi
 render_current_config
-# Stop a stale restart loop before replacing the service definition. The
-# final reconcile below restores the correct state based on enabled nodes.
-if service_exists "$SBM_NGINX_STREAM_SERVICE"; then service_stop "$SBM_NGINX_STREAM_SERVICE"; fi
-if service_exists "$SBM_TUNNEL_SERVICE"; then service_stop "$SBM_TUNNEL_SERVICE"; fi
-if service_exists "$SBM_SERVICE"; then
-  service_stop "$SBM_SERVICE"
-  service_reset_failed "$SBM_SERVICE"
-fi
-
 case "$BACKEND" in
   systemd) write_systemd_runtime ;;
   openrc) write_openrc_runtime ;;
@@ -648,7 +644,22 @@ case "$BACKEND" in
 esac
 
 service_reload_manager
-service_reset_failed "$SBM_SERVICE"
+# Restarting the core cuts every connection. An update that leaves the program
+# and the unit as they were keeps it running; a changed configuration is then
+# applied below like any other change.
+core_kept=0; core_changed=1
+if [[ -n "$SETUP_CORE_SUM" && "$SETUP_CORE_SUM" == "$(service_inputs_sum "$SBM_SERVICE" "$SBM_CORE_BIN")" ]] && service_active "$SBM_SERVICE"; then
+  core_kept=1
+  if [[ "$SETUP_CONFIG_SUM" == "$(sha256sum "$SBM_CONFIG")" ]]; then
+    core_changed=0
+    log_info '核心和配置没有变化，保持运行，现有连接不断开。'
+  fi
+elif service_exists "$SBM_SERVICE"; then
+  # Also ends a stale restart loop; the preflight below needs the ports.
+  SETUP_CORE_TOUCHED=1
+  service_stop "$SBM_SERVICE"
+fi
+(( core_kept )) || service_reset_failed "$SBM_SERVICE"
 if ! service_user_can_execute_core; then
   log_error "$SBM_SERVICE_USER 无法执行 sing-box 核心。"
   runtime_exec_diagnostics "$SBM_SING_BOX_BIN"
@@ -659,7 +670,7 @@ if ! service_user_can_read_config; then
   command -v namei >/dev/null 2>&1 && namei -l "$SBM_CONFIG" >&2 || true
   exit 1
 fi
-if [[ "$BACKEND" == systemd && "$NO_START" == 0 ]]; then
+if [[ "$BACKEND" == systemd && "$NO_START" == 0 && "$core_kept" == 0 ]]; then
   preflight_rc=0
   systemd_exec_preflight "$SBM_SING_BOX_BIN" || preflight_rc=$?
   case "$preflight_rc" in
@@ -679,7 +690,8 @@ fi
 printf '[7/7] 启动服务…\n'
 if [[ "$NO_START" == 0 ]]; then
   scheduler_reconcile
-  if ! runtime_services_reconcile; then
+  if (( core_changed )); then SETUP_CORE_TOUCHED=1; fi
+  if ! runtime_services_reconcile "$core_changed"; then
     runtime_exec_diagnostics "$SBM_SING_BOX_BIN"
     exit 1
   fi
@@ -691,7 +703,7 @@ if [[ "$NO_START" == 0 ]]; then
     log_error '流量控制规则协调失败。'
     exit 1
   fi
-  tunnel_reconcile 1 || true
+  tunnel_reconcile 1 "$SETUP_TUNNEL_SUM" || true
   subscription_reconcile 1 || log_warn '订阅服务协调失败；不会影响代理数据面。'
   substore_reconcile 1 || log_warn 'Sub-Store 服务协调失败，请运行 sb substore status 检查。'
 else

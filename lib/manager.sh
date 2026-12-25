@@ -277,7 +277,7 @@ _manager_update() (
   trap 'rm -rf -- "$stage"' EXIT
   # Run a private copy: setup replaces the installed scripts during upgrade.
   cp "$SBM_LIB/install.sh" "$stage/install.sh" || exit 1
-  printf '正在更新脚本，保留当前核心、节点、密钥和证书；服务可能短暂重启。\n'
+  printf '正在更新脚本，保留当前核心、节点、密钥和证书；服务只在程序或配置有变化时才重启。\n'
   SBM_INSTALL_REPOSITORY="$repository" SBM_INSTALL_REF="$latest" \
     bash "$stage/install.sh" --no-menu --keep-core 7>&- || exit "$?"
   printf '脚本更新完成：%s。\n' "$(cat "$SBM_LIB/VERSION")"

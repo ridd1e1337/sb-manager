@@ -283,16 +283,9 @@ cert_hook() {
   chmod 0640 "$dir/key.pem"
   set_group_if_exists "$SBM_SERVICE_USER" "$dir"; set_group_if_exists "$SBM_SERVICE_USER" "$dir/key.pem"
   chmod 0750 "$dir"
-  if [[ "$SBM_SKIP_INIT" != "1" ]] && service_active "$SBM_SERVICE"; then
-    service_restart "$SBM_SERVICE" >/dev/null 2>&1 || return 1
-    service_wait_active "$SBM_SERVICE" 20 || return 1
-  fi
+  if [[ "$SBM_SKIP_INIT" != "1" ]] && service_active "$SBM_SERVICE"; then core_cert_updated "$domain" || return 1; fi
   if declare -F openlist_cert_reload >/dev/null 2>&1; then openlist_cert_reload "$domain" || return 1; fi
   if declare -F reality_origin_cert_reload >/dev/null 2>&1; then reality_origin_cert_reload "$domain" || return 1; fi
-  if declare -F xray_service_reconcile >/dev/null 2>&1 && [[ "$SBM_SKIP_INIT" != 1 ]] && service_active "$SBM_XRAY_SERVICE" \
-    && jq -e --arg domain "$domain" '.settings.vless_engine=="xray" and any(.nodes[]?; .enabled and .protocol=="vless" and .security=="tls" and .domain==$domain)' "$SBM_STATE" >/dev/null; then
-    xray_service_reconcile || return 1
-  fi
 }
 
 _cert_record_state() {

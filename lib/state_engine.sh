@@ -516,6 +516,10 @@ singbox_service_reconcile() {
   }
 }
 
+# sing-box watches certificate_path and key_path and reloads them itself, so a
+# renewal needs no restart.
+core_cert_updated() { return 0; }
+
 runtime_services_reconcile() {
   local singbox_changed=${1:-1}
   [[ "$SBM_SKIP_INIT" != 1 ]] || return 0

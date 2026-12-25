@@ -504,8 +504,14 @@ tunnel_reconcile_after_rollback() {
   fi
 }
 
+tunnel_inputs_sum() {
+  service_inputs_sum "$SBM_TUNNEL_SERVICE" "$SBM_CLOUDFLARED_BIN" "$SBM_TUNNEL_TOKEN_FILE" "$SBM_TUNNEL_INGRESS" "$SBM_TUNNEL_CREDENTIALS"
+}
+
+# RUNNING is the tunnel_inputs_sum of the running tunnel; when nothing changed
+# since, it is left alone.
 tunnel_reconcile() {
-  local start=${1:-1} mode id
+  local start=${1:-1} running=${2:-} mode id
   mode=$(jq -r '.tunnel.mode // "none"' "$SBM_STATE")
   id=$(jq -r '.tunnel.node_id // ""' "$SBM_STATE")
   case "$mode" in
@@ -529,7 +535,7 @@ tunnel_reconcile() {
   [[ "$SBM_SKIP_INIT" == 1 ]] && return 0
   service_reload_manager
   if [[ "$start" == 1 ]]; then
-    tunnel_start_enabled
+    if [[ -z "$running" || "$running" != "$(tunnel_inputs_sum)" ]] || ! service_active "$SBM_TUNNEL_SERVICE"; then tunnel_start_enabled; fi
     if [[ "$mode" == quick && $(init_system) == systemd ]]; then
       systemctl enable "$SBM_QUICK_REFRESH_TIMER" >/dev/null
       systemctl restart "$SBM_QUICK_REFRESH_TIMER"

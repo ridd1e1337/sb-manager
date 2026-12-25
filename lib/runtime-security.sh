@@ -145,6 +145,7 @@ systemd_runtime_preflight() {
     --property=RestrictRealtime=yes \
     --property="RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK" \
     --property="ReadOnlyPaths=$SBM_ETC $SBM_LIB" \
+    ${SBM_CORE_RUNTIME_DIR:+--property="RuntimeDirectory=${SBM_CORE_RUNTIME_DIR#/run/}"} \
     "$binary" run -c "$config" >/dev/null 2>"$log" || rc=$?
 
   if (( rc == 0 )); then

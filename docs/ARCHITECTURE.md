@@ -284,3 +284,14 @@ restores them on failure. Dedicated and full manager backups pause the component
 for a consistent data snapshot. Archive extraction rejects links, special files,
 path traversal and oversized content. `lib/benchmark.sh` runs bounded iperf3
 clients and stores protected JSON history independently of proxy state.
+
+## Avoiding restarts
+
+A core restart cuts every connection, so nothing restarts it unless its program,
+unit or configuration changed. `setup.sh` takes `service_inputs_sum` before and
+after an update and only stops what differs; `tunnel_reconcile` and
+`nginx_stream_reconcile` work the same way, and the Nginx entrance is reloaded
+when only its routes changed. `core_cert_updated` (in `state_engine.sh` here, in
+`lib/xray.sh` in xray-manager) says what a renewed certificate needs: nothing for
+sing-box, which watches the files. sing-box has no way to change inbounds in a
+running process, so a node change restarts it.
