@@ -209,11 +209,41 @@ firewall_setup_fail2ban() {
   printf '服务状态：%s\n' "$service_state"
 }
 
+# Ports other programs on this host accept connections on, from any address
+# but loopback: "port<TAB>tcp|udp<TAB>program". The core opens a UDP socket on
+# a random port per relayed flow; those are not services and are left out.
+firewall_listening_ports() {
+  local low=32768 high=60999
+  [[ ! -r /proc/sys/net/ipv4/ip_local_port_range ]] || read -r low high </proc/sys/net/ipv4/ip_local_port_range
+  if command_exists ss; then ss -H -ltunp 2>/dev/null
+  elif command_exists netstat; then netstat -ltunp 2>/dev/null | awk '$1 ~ /^(tcp|udp)/ {print substr($1,1,3), "-", $2, $3, $4, $5, $NF}'
+  else return 1; fi | awk -v low="$low" -v high="$high" '
+    {
+      kind=$1; address=$5; port=address; sub(/^.*:/, "", port); sub(/:[^:]*$/, "", address)
+      sub(/%.*$/, "", address); gsub(/[][]/, "", address)
+      if ((kind != "tcp" && kind != "udp") || port !~ /^[0-9]+$/) next
+      if (address ~ /^127\./ || address == "::1" || address ~ /^::ffff:127\./) next
+      if (kind == "udp" && (port == 68 || port == 546 || port == 5353)) next
+      program=$0
+      if (program ~ /users:\(\("/) { sub(/^.*users:\(\("/, "", program); sub(/".*$/, "", program) }
+      else if ($NF ~ /^[0-9]+\//) { program=$NF; sub(/^[0-9]+\//, "", program) }
+      else program="-"
+      if (kind == "udp" && port+0 >= low+0 && port+0 <= high+0 && program ~ /^(sing-box|xray)$/) next
+      if (!seen[port, kind]++) printf "%s\t%s\t%s\n", port, kind, program
+    }' | sort -n
+}
+
+# firewall_setup_ufw ASSUME_YES DRY_RUN LISTENING: with LISTENING=1 every port
+# already in use is allowed first, so enabling UFW interrupts nothing.
 firewall_setup_ufw() {
-  local assume_yes=${1:-0} dry_run=${2:-0} port kind count=0 stamp dir ssh_ports protocol_ports
+  local assume_yes=${1:-0} dry_run=${2:-0} listening=${3:-0} port kind program count=0 stamp dir ssh_ports protocol_ports listening_ports=''
   [[ ${EUID:-$(id -u)} -eq 0 ]] || die '安装和配置 UFW 需要 root 权限。'
   ssh_ports=$(firewall_ssh_ports_or_default)
   protocol_ports=$(firewall_collect_protocol_ports | sort -u)
+  if [[ "$listening" == 1 ]]; then
+    listening_ports=$(firewall_listening_ports) || die '无法读取本机正在监听的端口（缺少 ss 或 netstat），没有改动防火墙。'
+    [[ -n "$listening_ports" ]] || die '没有读到任何对外监听的端口，结果不可信，没有改动防火墙。'
+  fi
   printf 'UFW 变更预览：\n'
   printf '  SSH 探测端口：%s/TCP\n' "$(paste -sd',' <<<"$ssh_ports")"
   printf '  基础 Web 端口：80/TCP、443/TCP\n'
@@ -222,6 +252,9 @@ firewall_setup_ufw() {
     while IFS=$'\t' read -r port kind; do printf '  协议端口：%s/%s\n' "$port" "${kind^^}"; done <<<"$protocol_ports"
   else
     printf '  协议端口：无\n'
+  fi
+  if [[ -n "$listening_ports" ]]; then
+    while IFS=$'\t' read -r port kind program; do printf '  正在使用：%s/%s（%s）\n' "$port" "${kind^^}" "$program"; done <<<"$listening_ports"
   fi
   printf '  当前规则将保存到：%s/\n' "$(firewall_snapshot_dir)"
   if [[ "$dry_run" == 1 ]]; then
@@ -249,13 +282,19 @@ firewall_setup_ufw() {
     ufw allow "${port}/${kind}" >/dev/null
     count=$((count + 1))
   done <<<"$protocol_ports"
+  if [[ -n "$listening_ports" ]]; then
+    while IFS=$'\t' read -r port kind program; do
+      ufw allow "${port}/${kind}" >/dev/null
+      log_ok "UFW 已允许 ${port}/${kind^^}（${program}）"
+    done <<<"$listening_ports"
+  fi
   if ! ufw status 2>/dev/null | pipe_has -i '^status: active'; then
     ufw --force enable >/dev/null
     log_ok 'UFW 已启用。'
   else
     log_info 'UFW 已处于启用状态。'
   fi
-  log_ok "UFW 已放行 SSH 实际监听端口、22/TCP、80/TCP、443/TCP；协议端口额外放行 ${count} 条。"
+  log_ok "UFW 已放行 SSH 实际监听端口、22/TCP、80/TCP、443/TCP；协议端口额外放行 ${count} 条。撤销：ufw disable"
   log_warn '请确认云安全组也已放行 SSH 实际监听端口和所需协议端口。'
 }
 
@@ -263,7 +302,7 @@ firewall_status() {
   local json=${1:-0} ufw_state fail2ban_state ufw_enabled=false fail2ban_enabled=false
   if command_exists ufw; then
     ufw_state=$(ufw status 2>/dev/null | sed -n '1p' || true)
-    [[ "$ufw_state" =~ [Aa]ctive ]] && ufw_enabled=true
+    [[ "$ufw_state" =~ :[[:space:]]*active$ ]] && ufw_enabled=true
     [[ "$json" == 1 ]] || printf 'UFW       : %s\n' "${ufw_state:-已安装}"
   else
     [[ "$json" == 1 ]] || printf 'UFW       : 未安装\n'

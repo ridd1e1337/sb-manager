@@ -1637,5 +1637,117 @@
     }
    ]
   }
+ },
+ "fixes": {
+  "ufw_inactive": {
+   "label": "启用防火墙",
+   "args": [
+    "firewall",
+    "ufw",
+    "--listening",
+    "--yes"
+   ],
+   "preview": [
+    "firewall",
+    "ufw",
+    "--listening",
+    "--dry-run"
+   ],
+   "note": "先放行 SSH、节点端口和这台机器上正在对外使用的所有端口，再启用 UFW，现有服务不会中断。以后新开的端口需要另外放行。已经由云厂商安全组管理端口的机器可以不启用。"
+  },
+  "fail2ban_sshd_inactive": {
+   "label": "启用 Fail2ban",
+   "args": [
+    "firewall",
+    "fail2ban",
+    "--yes"
+   ],
+   "note": "只保护 SSH：同一个 IP 在 3 分钟内登录失败 5 次就永久封禁。"
+  },
+  "singbox_inactive": {
+   "label": "重启服务",
+   "args": [
+    "restart"
+   ],
+   "note": "重新启动核心、端口复用和隧道服务。正在使用的连接会断开几秒，节点和配置不变。"
+  },
+  "xray_inactive": {
+   "label": "重启服务",
+   "args": [
+    "restart"
+   ],
+   "note": "重新启动核心、端口复用和隧道服务。正在使用的连接会断开几秒，节点和配置不变。"
+  },
+  "node_not_listening": {
+   "label": "重启服务",
+   "args": [
+    "restart"
+   ],
+   "note": "重新启动核心、端口复用和隧道服务。正在使用的连接会断开几秒，节点和配置不变。"
+  },
+  "mux_inactive": {
+   "label": "重启服务",
+   "args": [
+    "restart"
+   ],
+   "note": "重新启动核心、端口复用和隧道服务。正在使用的连接会断开几秒，节点和配置不变。"
+  },
+  "mux_not_listening": {
+   "label": "重启服务",
+   "args": [
+    "restart"
+   ],
+   "note": "重新启动核心、端口复用和隧道服务。正在使用的连接会断开几秒，节点和配置不变。"
+  },
+  "tunnel_inactive": {
+   "label": "重启服务",
+   "args": [
+    "restart"
+   ],
+   "note": "重新启动核心、端口复用和隧道服务。正在使用的连接会断开几秒，节点和配置不变。"
+  },
+  "traffic_rules_missing": {
+   "label": "重建流量规则",
+   "args": [
+    "traffic",
+    "reconcile"
+   ],
+   "note": "重新写入节点的流量统计和限额规则，已用流量保留。"
+  },
+  "certificate_missing": {
+   "label": "续期证书",
+   "args": [
+    "cert",
+    "renew"
+   ],
+   "note": "让这台机器立即检查并续期到期的证书。证书由 DNS 服务商验证，不需要停止服务。"
+  },
+  "certificate_invalid": {
+   "label": "续期证书",
+   "args": [
+    "cert",
+    "renew"
+   ],
+   "note": "让这台机器立即检查并续期到期的证书。证书由 DNS 服务商验证，不需要停止服务。"
+  },
+  "certificate_expired": {
+   "label": "续期证书",
+   "args": [
+    "cert",
+    "renew"
+   ],
+   "note": "让这台机器立即检查并续期到期的证书。证书由 DNS 服务商验证，不需要停止服务。"
+  },
+  "certificate_expiring": {
+   "label": "续期证书",
+   "args": [
+    "cert",
+    "renew"
+   ],
+   "note": "让这台机器立即检查并续期到期的证书。证书由 DNS 服务商验证，不需要停止服务。"
+  },
+  "substore_excluded": {
+   "page": "sync"
+  }
  }
 }

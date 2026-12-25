@@ -201,7 +201,7 @@ sb_help_full() {
                                  refresh-ip：服务器换 IP 后更新公网地址、本机的 Cloudflare DNS 记录和分享链接（每 15 分钟也会自动检查）
   sb settings outbound-ip <prefer_ipv4|prefer_ipv6|ipv4_only>
   sb firewall status|ports|clear-iptables|ufw-allow [--yes]
-  sb firewall fail2ban|ufw [--yes] [--dry-run]
+  sb firewall fail2ban|ufw [--listening] [--yes] [--dry-run]   --listening：连同正在对外使用的端口一起放行
 
   sb core check|update [VERSION]|schema [文件]|capabilities [--json]|policy <manual|notify|patch|stable>|channel <stable|preview>|auto
   sb openlist status|install|update|setup DOMAIN [caddy|nginx]|detach DOMAIN
@@ -446,10 +446,10 @@ main() {
       esac
       ;;
     firewall)
-      local action=${2:-ports} assume_yes=${SBM_ASSUME_YES:-0} dry_run=${SBM_DRY_RUN:-0} json=${SBM_OUTPUT_JSON:-0} arg
+      local action=${2:-ports} listening=0 assume_yes=${SBM_ASSUME_YES:-0} dry_run=${SBM_DRY_RUN:-0} json=${SBM_OUTPUT_JSON:-0} arg
       shift 2 || true
       while (($#)); do
-        case "$1" in --yes|-y) assume_yes=1; shift;; --dry-run) dry_run=1; shift;; --json) json=1; shift;; *) usage_die '用法：sb firewall status|ports|clear-iptables|ufw-allow|fail2ban|ufw [--yes] [--dry-run] [--json]';; esac
+        case "$1" in --yes|-y) assume_yes=1; shift;; --dry-run) dry_run=1; shift;; --listening) listening=1; shift;; --json) json=1; shift;; *) usage_die '用法：sb firewall status|ports|clear-iptables|ufw-allow|fail2ban|ufw [--listening] [--yes] [--dry-run] [--json]';; esac
       done
       [[ "$dry_run" == 0 || "$action" == ufw || "$action" == setup-ufw ]] || die '--dry-run 仅适用于 sb firewall ufw。'
       case "$action" in
@@ -458,7 +458,7 @@ main() {
         clear-iptables) firewall_clear_iptables_input_deny "$assume_yes" ;;
         ufw-allow) firewall_ufw_allow_protocol_ports "$assume_yes" ;;
         fail2ban|setup-fail2ban) firewall_setup_fail2ban "$assume_yes" ;;
-        ufw|setup-ufw) firewall_setup_ufw "$assume_yes" "$dry_run" ;;
+        ufw|setup-ufw) firewall_setup_ufw "$assume_yes" "$dry_run" "$listening" ;;
         *) usage_die '用法：sb firewall status|ports|clear-iptables|ufw-allow|fail2ban|ufw [--yes]' ;;
       esac
       ;;

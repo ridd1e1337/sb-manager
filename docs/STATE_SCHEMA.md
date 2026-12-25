@@ -7,7 +7,7 @@ Simplified example:
 ```json
 {
   "schema_version": 2,
-  "manager_version": "0.1.0-alpha.158",
+  "manager_version": "0.1.0-alpha.159",
   "settings": {
     "log_level": "info",
     "default_server_address": "edge.example.com",

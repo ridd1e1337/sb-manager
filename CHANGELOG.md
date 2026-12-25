@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.159
+
+- `sb firewall ufw --listening`：启用 UFW 前先放行本机正在对外使用的所有端口，现有服务不会中断；配合 `--dry-run` 可先看清单。
+- 面板可以直接处理脚本报告的问题：`sb panel schema` 新增 `fixes`，按问题代码给出处理命令。
+- 修复：`sb firewall status` 把未启用的 UFW 显示成运行中。
+
 ## 0.1.0-alpha.158
 
 - 修复：删除或停用机器上最后一个节点后，中心 Sub-Store 的来源没有被清空，订阅里留下一个已经不存在的节点。

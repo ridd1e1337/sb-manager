@@ -335,5 +335,5 @@ panel_schema() {
     | (if .node_actions=="shared" then .node_actions=$s.node_actions else . end)
     | .pages |= map(.sections |= map(
         if (.shared? // null)!=null then ($s.sections[.shared] // error("unknown shared section: \(.shared)")) else . end))
-    | . + {manager_version:$version}' "$SBM_LIB/schemas/panel.json"
+    | . + {manager_version:$version,fixes:($s.fixes // {})}' "$SBM_LIB/schemas/panel.json"
 }
