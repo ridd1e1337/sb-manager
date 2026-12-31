@@ -61,7 +61,7 @@ guest_plan() {
           | .used += [$n] | .out += [$g + {mark:$n}] end) | .out) as $guests
     | ($guests | map({key:("guest-"+.id), value:.}) | from_entries) as $by
     | (if ($guests|length)==0 then del(.guests) else .guests=$guests end)
-    | .nodes |= map(. as $n
+    | .nodes |= map((if ($guests|length)>0 and (.substore_sync // "")!="off" then guest_ready else . end) | . as $n
         | (guest_ok and ((.substore_sync // "")!="off")) as $ok
         | .users = ([.users[] | if (.id|startswith("guest-")|not) then .
               elif $ok and $by[.id]!=null then .name=.id | .enabled=$by[.id].enabled | del(.limits)
@@ -84,9 +84,18 @@ guest_plan_differs() {
 }
 
 _guest_apply() {
-  local want=$1 candidate node_id user_id node secret keep path rel
+  local want=$1 candidate node_id user_id method node secret keep path rel
   candidate=$(state_candidate) || return 1
   guest_plan "$SBM_STATE" "$want" >"$candidate" || { rm -f "$candidate"; return 1; }
+  # A Shadowsocks node that takes its first guest: everyone keeps a key of
+  # their own, and the server key in front of it changes the admin's link too.
+  while IFS=$'\t' read -r node_id method; do
+    [[ -n "$node_id" ]] || continue
+    secret=$(jq -n --arg p "$(ss2022_key "$method")" '{server_password:$p}') || { rm -f "$candidate"; return 1; }
+    state_write_secret "$node_id" "$secret" || { rm -f "$candidate"; return 1; }
+    log_warn "Shadowsocks 节点 $node_id 已切换到多用户模式，原来的链接需要重新导入。"
+  done < <(jq -r --slurpfile was "$SBM_STATE" '([$was[0].nodes[] | select((.credential_mode // "legacy")=="legacy") | .id]) as $legacy
+    | .nodes[] | select(.protocol=="shadowsocks" and .credential_mode=="multi" and (.id|IN($legacy[]))) | "\(.id)\t\(.method)"' "$candidate")
   while IFS=$'\t' read -r node_id user_id; do
     [[ ! -r $(state_user_secret_path "$node_id" "$user_id") ]] || continue
     node=$(state_get_node "$node_id")
