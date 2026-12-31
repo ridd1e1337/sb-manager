@@ -19,6 +19,12 @@ SBM_GUEST_USAGE="${SBM_GUEST_USAGE:-$SBM_VAR/guest-usage.json}"
 SBM_GUEST_MARK_BASE="${SBM_GUEST_MARK_BASE:-1735720960}" # 0x67750000
 SBM_GUEST_DROPIN="${SBM_GUEST_DROPIN:-$SBM_SYSTEMD_DIR/$SBM_SERVICE.d/20-guest.conf}"
 SBM_GUEST_SIG="${SBM_GUEST_SIG:-$SBM_RUN/guest-table.sig}"
+# Where a guest is connected from: sing-box's connection list on a loopback
+# port, told apart by the guest's outbound. Port and secret are made once.
+SBM_GUEST_API="${SBM_GUEST_API:-$SBM_SECRETS/guest-api.json}"
+# Addresses a guest may not come from: one local rule-set each. sing-box
+# reloads the file by itself, so a change needs no restart.
+SBM_GUEST_BLOCKS="${SBM_GUEST_BLOCKS:-$SBM_VAR/sing-box}"
 
 # Protocols where one more user leaves the existing credentials as they are.
 SBM_GUEST_JQ_OK='
@@ -31,6 +37,13 @@ SBM_GUEST_JQ_OK='
       and ((.method // "")|startswith("2022-blake3-aes-")) then .credential_mode="multi" else . end;
 '
 
+# shellcheck disable=SC2016
+SBM_GUEST_JQ_BLOCK='
+  def on: [(.guests // [])[] | select(.enabled==true) | .id];
+  def block_rules: [on[] | {auth_user:["guest-"+.],rule_set:["guest-block-"+.],action:"reject"}];
+  def block_sets: [on[] | {type:"local",tag:("guest-block-"+.),format:"source",path:($dir+"/guest-block-"+.+".json")}];
+'
+
 guest_engine_direct() { [[ $(jq -r '((.routing // {}).default // {}).outbound // "direct"' "$1") == direct ]]; }
 
 # Can the service mark packets? Without the privilege a marked outbound could
@@ -39,14 +52,69 @@ guest_engine_can_mark() {
   [[ $(effective_init_system 2>/dev/null || true) != systemd || -s "$SBM_GUEST_DROPIN" ]]
 }
 
-# {outbounds, rules} added to the sing-box configuration for the guests.
+guest_engine_has_list() { "$SBM_SING_BOX_BIN" version 2>/dev/null | grep -q with_clash_api; }
+
+guest_engine_api() {
+  local port tmp
+  if [[ -s "$SBM_GUEST_API" ]] && jq -e '(.port|type=="number") and (.secret|type=="string" and length>=32)' "$SBM_GUEST_API" >/dev/null 2>&1; then
+    printf '%s\n' "$(<"$SBM_GUEST_API")"; return 0
+  fi
+  for port in $(shuf -i 20000-32000 -n 20); do ! host_port_in_use tcp "$port" || continue; break; done
+  mkdir -p "$SBM_SECRETS" && tmp=$(mktemp "$SBM_SECRETS/.guest-api.XXXXXX") || return 1
+  jq -nc --argjson port "$port" --arg secret "$(random_hex 24)" '{port:$port,secret:$secret}' >"$tmp" \
+    && chmod 0600 "$tmp" && mv -f "$tmp" "$SBM_GUEST_API" || { rm -f "$tmp"; return 1; }
+  printf '%s\n' "$(<"$SBM_GUEST_API")"
+}
+
+# One file per enabled guest; the documentation address stands for "nobody".
+guest_engine_write_blocks() {
+  local state=$1 id body file
+  install -d -m 0750 "$SBM_GUEST_BLOCKS" && set_owner_if_exists "$SBM_SERVICE_USER" "$SBM_GUEST_BLOCKS" || return 1
+  while IFS=$'\t' read -r id body; do
+    [[ -n "$id" ]] || continue
+    file="$SBM_GUEST_BLOCKS/guest-block-$id.json"
+    [[ ! -r "$file" || "$(<"$file")" != "$body" ]] || continue
+    printf '%s\n' "$body" >"$file.new" && chmod 0644 "$file.new" && mv -f "$file.new" "$file" || return 1
+  done < <(jq -r '(.guests // [])[] | select(.enabled==true)
+    | [.id, ({version:1,rules:[{source_ip_cidr:(["192.0.2.1/32"] + (.blocked // []))}]}|tojson)] | join("\t")' "$state")
+}
+
+# {front, outbounds, rules, rule_set, api} added to the sing-box configuration
+# for the guests; front goes before every other rule.
 guest_engine_render() {
-  local state=$1
-  if ! guest_engine_direct "$state" || ! guest_engine_can_mark; then printf '{"outbounds":[],"rules":[]}\n'; return 0; fi
-  jq -c --argjson base "$SBM_GUEST_MARK_BASE" '
+  local state=$1 api=null
+  if [[ $(jq '[(.guests // [])[] | select(.enabled==true)]|length' "$state") == 0 ]]; then
+    printf '{"front":[],"outbounds":[],"rules":[],"rule_set":[],"api":null}\n'; return 0
+  fi
+  guest_engine_write_blocks "$state" || return 1
+  if guest_engine_direct "$state" && guest_engine_can_mark; then
+    if guest_engine_has_list; then api=$(guest_engine_api) || return 1; fi
+  else
+    jq -c --arg dir "$SBM_GUEST_BLOCKS" "$SBM_GUEST_JQ_BLOCK"'{front:block_rules,outbounds:[],rules:[],rule_set:block_sets,api:null}' "$state"
+    return
+  fi
+  jq -c --argjson base "$SBM_GUEST_MARK_BASE" --argjson api "$api" --arg dir "$SBM_GUEST_BLOCKS" "$SBM_GUEST_JQ_BLOCK"'
     [(.guests // [])[] | select(.enabled==true)] as $g
-    | {outbounds:[$g[] | {type:"direct",tag:("guest:"+.id),routing_mark:($base+.mark)}],
+    | {front:block_rules, rule_set:block_sets, api:$api,
+       outbounds:[$g[] | {type:"direct",tag:("guest:"+.id),routing_mark:($base+.mark)}],
        rules:[$g[] | {auth_user:["guest-"+.id],action:"route",outbound:("guest:"+.id)}]}' "$state"
+}
+
+# Was the running configuration written before guests had a connection list?
+guest_engine_stale() {
+  [[ -s "$SBM_CONFIG" && $(jq '[(.guests // [])[] | select(.enabled==true)]|length' "$SBM_STATE") != 0 ]] || return 1
+  guest_engine_direct "$SBM_STATE" && guest_engine_can_mark && guest_engine_has_list || return 1
+  ! jq -e '.experimental.clash_api!=null' "$SBM_CONFIG" >/dev/null 2>&1
+}
+
+# {ID: [address, …]} of the guests connected at this moment.
+guest_engine_ips() {
+  local api
+  [[ -s "$SBM_GUEST_API" ]] && jq -e '.experimental.clash_api!=null' "$SBM_CONFIG" >/dev/null 2>&1 || { printf '{}\n'; return 0; }
+  api=$(jq -r '"url = \"http://127.0.0.1:\(.port)/connections\"\nheader = \"Authorization: Bearer \(.secret)\""' "$SBM_GUEST_API") || return 1
+  curl -fsS --noproxy '*' --max-time 5 -K - <<<"$api" 2>/dev/null | jq -c '
+    [(.connections // [])[] | .metadata.sourceIP as $ip | (.chains // [])[] | select(startswith("guest:")) | {id:ltrimstr("guest:"), ip:$ip}]
+    | group_by(.id) | map({key:.[0].id, value:(map(.ip // empty)|unique)}) | from_entries'
 }
 
 guest_engine_table_exists() { command_exists nft && nft list table inet "$SBM_GUEST_TABLE" >/dev/null 2>&1; }
@@ -176,13 +244,19 @@ guest_engine_prepare() {
 
 guest_engine_uninstall() {
   if guest_engine_table_exists; then nft delete table inet "$SBM_GUEST_TABLE" >/dev/null 2>&1 || true; fi
-  rm -f "$SBM_GUEST_DROPIN" "$SBM_GUEST_SIG" "$SBM_GUEST_USAGE"
+  rm -f "$SBM_GUEST_DROPIN" "$SBM_GUEST_SIG" "$SBM_GUEST_USAGE" "$SBM_GUEST_API" "$SBM_GUEST_BLOCKS"/guest-block-*.json
   rmdir "$(dirname "$SBM_GUEST_DROPIN")" 2>/dev/null || true
 }
 
 # After the list changed: without guests the extra privilege goes away again
 # (the running service keeps it until its next restart).
 guest_engine_after() {
+  local file id
+  for file in "$SBM_GUEST_BLOCKS"/guest-block-*.json; do
+    [[ -e "$file" ]] || continue
+    id=${file##*/guest-block-}; id=${id%.json}
+    jq -e --arg id "$id" 'any((.guests // [])[]; .id==$id and .enabled==true)' "$SBM_STATE" >/dev/null || rm -f "$file"
+  done
   [[ "$SBM_SKIP_INIT" != 1 ]] || return 0
   if [[ $(jq '(.guests // [])|length' "$SBM_STATE") == 0 && -e "$SBM_GUEST_DROPIN" ]]; then
     rm -f "$SBM_GUEST_DROPIN"; rmdir "$(dirname "$SBM_GUEST_DROPIN")" 2>/dev/null || true

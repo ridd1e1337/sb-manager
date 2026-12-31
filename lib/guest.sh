@@ -27,12 +27,14 @@ guest_validate_state() {
         and (.id|type=="string" and test("^[a-z0-9]{1,16}$"))
         and (.name|type=="string" and length>0 and length<=64)
         and (.enabled|type=="boolean")
+        and ((.blocked // [])|type=="array" and length<=40 and all(.[]; type=="string" and test("^[0-9a-f.:]{3,39}/[0-9]{1,3}$")))
         and (.mark|type=="number" and floor==. and .>=1 and .<=4095))
       and ((map(.id)|unique|length)==length) and ((map(.mark)|unique|length)==length))
   ' "$1" >/dev/null
 }
 
-# The wanted list as the panel sends it: [{id, name, enabled}].
+# The wanted list as the panel sends it: [{id, name, enabled, blocked?}].
+# blocked: networks (CIDR) this guest may not connect from.
 guest_read_want() {
   local raw
   raw=$(cat) || return 1
@@ -41,9 +43,10 @@ guest_read_want() {
       and all(.[]; type=="object"
         and (.id|type=="string" and test("^[a-z0-9]{1,16}$"))
         and ((.name // .id)|type=="string" and length>0 and length<=64 and (explode|all(.[]; .>=32 and .!=127)))
-        and (.enabled|type=="boolean"))
+        and (.enabled|type=="boolean")
+        and ((.blocked // [])|type=="array" and length<=40 and all(.[]; type=="string" and test("^[0-9a-f.:]{3,39}/[0-9]{1,3}$"))))
       and ((map(.id)|unique|length)==length)
-    then map({id, name:(.name // .id), enabled})
+    then map({id, name:(.name // .id), enabled} + (if ((.blocked // [])|length)>0 then {blocked:(.blocked|unique)} else {} end))
     else error("bad list") end' <<<"$raw" 2>/dev/null \
     || { log_error '名单格式无效：需要 [{"id":"小写字母数字","name":"…","enabled":true}]。'; return 1; }
 }
@@ -124,7 +127,7 @@ guest_apply() {
   # without taking the lock or restarting anything.
   candidate=$(mktemp "$SBM_RUN/guest-plan.XXXXXX") || return 1
   guest_plan "$SBM_STATE" "$want" >"$candidate" || { rm -f "$candidate"; return 1; }
-  guest_plan_differs "$candidate" || rc=1
+  if ! guest_plan_differs "$candidate" && ! { declare -F guest_engine_stale >/dev/null 2>&1 && guest_engine_stale; }; then rc=1; fi
   rm -f "$candidate"
   if (( rc )); then
     [[ ${SBM_QUIET:-0} == 1 ]] || printf '分享用户没有变化。\n'
@@ -166,19 +169,22 @@ guest_links_json() {
   printf '%s\n' "$out"
 }
 
-# {epoch, metered, guests:[{id,name,enabled,nodes,upload_bytes,download_bytes,links}]}.
+# {epoch, metered, blocks, guests:[{id,name,enabled,nodes,upload_bytes,download_bytes,links,ips}]}.
+# ips: where the guest is connected from right now; blocks: "blocked" in the list is understood.
 # The byte counts only grow for as long as epoch stays the same.
 guest_list_json() {
-  local label=${1:-} usage links
+  local label=${1:-} usage links ips
   usage=$(guest_engine_usage) || usage='{"epoch":"","metered":false,"guests":{}}'
   links=$(guest_links_json "$label") || links='{}'
-  jq --argjson usage "$usage" --argjson links "$links" '
-    . as $root | {epoch:($usage.epoch // ""), metered:($usage.metered // false),
+  ips=$(guest_engine_ips) || ips='{}'
+  jq --argjson usage "$usage" --argjson links "$links" --argjson ips "${ips:-"{}"}" '
+    . as $root | {epoch:($usage.epoch // ""), metered:($usage.metered // false), blocks:true,
      guests:[(.guests // [])[] | . as $g | {id, name, enabled,
        nodes:([$root.nodes[]? | select(.enabled==true and any(.users[]; .id=="guest-"+$g.id))] | length),
        upload_bytes:($usage.guests[$g.id].upload_bytes // 0),
        download_bytes:($usage.guests[$g.id].download_bytes // 0),
-       links:($links[$g.id] // [])}]}' "$SBM_STATE"
+       links:($links[$g.id] // []),
+       ips:([($ips[$g.id] // [])[] | sub("^::ffff:";"") | select(test("^127\\.|^::1$|^$")|not)] | unique | .[:50])}]}' "$SBM_STATE"
 }
 
 guest_list() {

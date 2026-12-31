@@ -237,9 +237,11 @@ render_config_from_state() {
   [[ "$api_enabled" != true ]] || api_secret=$(state_get_secret api | jq -r '.secret')
   local routing='{"outbounds":[],"endpoints":[],"rules":[],"rule_set":[],"final":"direct","dns_servers":null}'
   if declare -F singbox_routing_render >/dev/null 2>&1; then routing=$(singbox_routing_render "$state") || return 1; fi
+  local guest='{"rule_set":[],"api":null}'
   # Guests leave through outbounds of their own, after every other rule (guest_engine.sh).
   if declare -F guest_engine_render >/dev/null 2>&1; then
-    routing=$(jq -c --argjson guest "$(guest_engine_render "$state")" '.outbounds += $guest.outbounds | .rules += $guest.rules' <<<"$routing") || return 1
+    guest=$(guest_engine_render "$state") || return 1
+    routing=$(jq -c --argjson guest "$guest" '.outbounds += $guest.outbounds | .rules=($guest.front + .rules + $guest.rules)' <<<"$routing") || return 1
   fi
   # Remote rule-sets are cached by sing-box itself in a service-writable dir.
   local rule_sets; rule_sets=$(jq '.rule_set|length' <<<"$routing")
@@ -253,7 +255,7 @@ render_config_from_state() {
     [[ -n "${core_version:-}" ]] || core_version=$(core_current_version || true)
     if version_ge "$core_version" 1.14.0-alpha.1; then http_clients=true; fi
   fi
-  jq -n --argjson routing "$routing" --arg cache "$SBM_VAR/sing-box/cache.db" --argjson http_clients "$http_clients" --argjson vpn_types "$SBM_JQ_VPN_TYPES" --argjson metered_proxies "$(jq '[.nodes[]|select(.enabled and .traffic.enabled and (.protocol|IN("socks","mixed")))|"in-"+.id]' "$state")" --arg level "$log_level" --arg strategy "$strategy" --argjson inbounds "$inbounds" --argjson api_enabled "$api_enabled" \
+  jq -n --argjson routing "$routing" --argjson guest "$guest" --arg cache "$SBM_VAR/sing-box/cache.db" --argjson http_clients "$http_clients" --argjson vpn_types "$SBM_JQ_VPN_TYPES" --argjson metered_proxies "$(jq '[.nodes[]|select(.enabled and .traffic.enabled and (.protocol|IN("socks","mixed")))|"in-"+.id]' "$state")" --arg level "$log_level" --arg strategy "$strategy" --argjson inbounds "$inbounds" --argjson api_enabled "$api_enabled" \
     --argjson mux "$mux_config" \
     --arg secret "$api_secret" --argjson api_port "$api_port" --argjson dashboard "$dashboard" --arg dashboard_path "$SBM_VAR/dashboard" \
     --argjson dns_advanced "$dns_advanced" --argjson dns_optimistic "$dns_optimistic" --arg dns_optimistic_timeout "$dns_optimistic_timeout" --arg dns_timeout "$dns_timeout" \
@@ -302,6 +304,8 @@ render_config_from_state() {
           | .route.default_http_client="http-direct" | .route.rule_set=$routing.rule_set
         else .route.rule_set=($routing.rule_set | map(. + {download_detour:"direct"})) end
     else . end
+  | if ($guest.rule_set|length)>0 then .route.rule_set=((.route.rule_set // []) + $guest.rule_set) else . end
+  | if $guest.api!=null then .experimental.clash_api={external_controller:("127.0.0.1:"+($guest.api.port|tostring)),secret:$guest.api.secret} else . end
   | if $routing.dns_servers==null then . else
       ([$routing.dns_servers | to_entries[] | .key as $k | .value as $v |
         ("dns-" + ($k+1|tostring)) as $tag |
