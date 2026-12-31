@@ -174,6 +174,7 @@ sb_help_full() {
   sb balancer set TAG --outbounds a,b [--type urltest|selector] | remove TAG   出站分组（urltest 自动选最快）
   sb route add [--node ID] [--user NODE:USER] [--domain domain:x|geosite:cn] [--ip CIDR|geoip:cn] [--network tcp|udp] [--port P] --to OUTBOUND|GROUP|block
   sb route remove INDEX | default direct|OUTBOUND|GROUP | strategy AsIs|IPIfNonMatch | test DOMAIN|IP[:PORT]
+  sb route private allow|block     节点用户能否访问这台机器自己的 127.0.0.1 和内网（默认禁止；分享用户始终禁止）
                                  geosite:/geoip: 使用 SagerNet 远程 rule-set，由 sing-box 下载并缓存
   sb dns show|set SERVERS|clear    自定义 DNS（1.1.1.1、https://host/dns-query、tls://host）
   sb tools uuid|reality-keypair|wg-keypair|tls-keypair DOMAIN|ech DOMAIN   用当前 sing-box 生成密钥/参数

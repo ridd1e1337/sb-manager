@@ -236,7 +236,7 @@ render_config_from_state() {
   fi
   [[ "$api_enabled" != true ]] || api_secret=$(state_get_secret api | jq -r '.secret')
   local routing='{"outbounds":[],"endpoints":[],"rules":[],"rule_set":[],"final":"direct","dns_servers":null}'
-  if declare -F singbox_routing_render >/dev/null 2>&1; then routing=$(singbox_routing_render "$state") || return 1; fi
+  if declare -F singbox_routing_render >/dev/null 2>&1; then routing=$(singbox_routing_render "$state") && routing=$(singbox_private_guard "$state" "$routing") || return 1; fi
   local guest='{"rule_set":[],"api":null}'
   # Guests leave through outbounds of their own, after every other rule (guest_engine.sh).
   if declare -F guest_engine_render >/dev/null 2>&1; then

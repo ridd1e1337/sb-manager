@@ -3,6 +3,7 @@
 build-release.sh
 build-standalone.sh
 install.sh
+sign-release.sh
 lib/bbr.sh
 lib/benchmark.sh
 lib/caddy.sh

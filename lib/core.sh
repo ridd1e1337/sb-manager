@@ -258,7 +258,8 @@ _cloudflared_install() {
   ensure_program_permissions
   mkdir -p "$SBM_BIN_DIR"
   mkdir -p "$SBM_VAR/cloudflared-home" "$SBM_LOG_DIR"
-  chown "$SBM_SERVICE_USER":"$SBM_SERVICE_USER" "$SBM_VAR/cloudflared-home" "$SBM_LOG_DIR" 2>/dev/null || true
+  chown "$SBM_SERVICE_USER":"$SBM_SERVICE_USER" "$SBM_VAR/cloudflared-home" 2>/dev/null || true
+  chown root:"$SBM_SERVICE_USER" "$SBM_LOG_DIR" 2>/dev/null || true
   chmod 0750 "$SBM_VAR/cloudflared-home" "$SBM_LOG_DIR" 2>/dev/null || true
   ln -sfn "$binary" "$SBM_CLOUDFLARED_BIN.new"
   mv -Tf "$SBM_CLOUDFLARED_BIN.new" "$SBM_CLOUDFLARED_BIN"

@@ -31,9 +31,8 @@ lifecycle and ShadowTLS composition are described in
 - Public listeners require authentication; VMess Tunnel origins stay on loopback.
 - TLS certificate names, keys, expiry, and permissions are validated before reload.
 - TCP and UDP may share a numeric port; equal transport kinds may not.
-- systemd services run as `sbmanager` with the minimum low-port capability; the
-  OpenRC sing-box service runs as root for compatibility with restricted VPS
-  and container kernels.
+- Services run as `sbmanager` with the minimum low-port capability, on systemd
+  and OpenRC (root only where OpenRC cannot pass capabilities).
 - Secrets, exports, and backups remain outside generated topology state.
 - Updates preserve a known-good core/config pair and do not automatically cross a minor version.
 - Host firewall and cloud security-group changes remain explicit operator actions. The firewall panel can explicitly install/configure UFW and Fail2ban; installation itself does not enable either component.

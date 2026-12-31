@@ -109,7 +109,7 @@ sb service API ─────┤
 
 All lifecycle operations use a shared service abstraction: existence, enable/disable, start/stop/restart, active-state checks, logs, repair, and failure reporting. Logical names retain their systemd suffix for state compatibility; the OpenRC backend maps `sb-sing-box.service` to `/etc/init.d/sb-sing-box` and `sb-cloudflared.service` to `/etc/init.d/sb-cloudflared`.
 
-On OpenRC, sing-box runs through `supervise-daemon` as root so low ports remain usable on VPS/container kernels that do not apply file capabilities to unprivileged users. OpenRC logs are stored under `/var/log/sb-manager/`; the Cloudflared directory and logs are created only when the optional component is installed.
+On OpenRC, sing-box runs through `supervise-daemon` as `sbmanager` with ambient capabilities (`capabilities=` in the init script: low ports, plus `cap_net_admin` while there are guests); file capabilities would be lost in gcompat's loader. Where OpenRC cannot pass capabilities it still runs as root. OpenRC logs are stored under `/var/log/sb-manager/`; the Cloudflared directory and logs are created only when the optional component is installed.
 
 From alpha.59, owned service units on systemd 245+ use a dedicated `sb-manager`
 journal namespace with a 23-hour retention window and a 16 MiB disk budget.

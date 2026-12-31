@@ -169,8 +169,9 @@ guest_links_json() {
   printf '%s\n' "$out"
 }
 
-# {epoch, metered, blocks, guests:[{id,name,enabled,nodes,upload_bytes,download_bytes,links,ips}]}.
-# ips: where the guest is connected from right now; blocks: "blocked" in the list is understood.
+# {epoch, metered, uncounted, blocks, guests:[{id,name,enabled,nodes,upload_bytes,download_bytes,links,ips}]}.
+# ips: where the guest is connected from right now; blocks: "blocked" in the list is understood;
+# uncounted: how many routing rules may carry guest traffic that is not in the byte counts.
 # The byte counts only grow for as long as epoch stays the same.
 guest_list_json() {
   local label=${1:-} usage links ips
@@ -178,7 +179,7 @@ guest_list_json() {
   links=$(guest_links_json "$label") || links='{}'
   ips=$(guest_engine_ips) || ips='{}'
   jq --argjson usage "$usage" --argjson links "$links" --argjson ips "${ips:-"{}"}" '
-    . as $root | {epoch:($usage.epoch // ""), metered:($usage.metered // false), blocks:true,
+    . as $root | {epoch:($usage.epoch // ""), metered:($usage.metered // false), uncounted:($usage.uncounted // 0), blocks:true,
      guests:[(.guests // [])[] | . as $g | {id, name, enabled,
        nodes:([$root.nodes[]? | select(.enabled==true and any(.users[]; .id=="guest-"+$g.id))] | length),
        upload_bytes:($usage.guests[$g.id].upload_bytes // 0),
@@ -194,6 +195,7 @@ guest_list() {
   if [[ "$json" == 1 ]]; then printf '%s\n' "$rows"; return 0; fi
   if [[ $(jq '.guests|length' <<<"$rows") == 0 ]]; then printf '这台机器没有分享用户（在网页面板的「分享」页添加）。\n'; return 0; fi
   [[ $(jq -r '.metered' <<<"$rows") == true ]] || log_warn '这台机器现在不能按人统计流量。'
+  [[ $(jq -r '.uncounted' <<<"$rows") == 0 ]] || log_warn '有分流规则把流量送往别的出口，分享用户走这些规则的流量不计入用量。'
   printf '%-18s %-6s %-5s %-12s %-12s %s\n' ID 状态 节点 上行 下行 名称
   jq -r '.guests[] | [.id,(if .enabled then "启用" else "停用" end),(.nodes|tostring),(.upload_bytes|tostring),(.download_bytes|tostring),.name] | @tsv' <<<"$rows" |
     while IFS=$'\t' read -r id status nodes up down name; do

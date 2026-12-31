@@ -352,3 +352,22 @@ core_auto_update() {
   esac
   cloudflared_auto_update || log_warn 'cloudflared 自动更新检查未完成。'
 }
+
+# The OpenRC service: the service account with ambient capabilities (file ones
+# get lost on Alpine, where the core starts through gcompat's loader). Guests
+# need CAP_NET_ADMIN for their marks. An OpenRC that cannot pass capabilities
+# keeps the core running as root.
+core_openrc_service_write() {
+  local state=${1:-$SBM_STATE} user=$SBM_SERVICE_USER caps='^cap_net_bind_service' helper
+  [[ $(jq '(.guests // [])|length' "$state" 2>/dev/null || echo 0) == 0 ]] || caps+=',^cap_net_admin'
+  helper=$(ls /usr/libexec/rc/sh/supervise-daemon.sh /lib/rc/sh/supervise-daemon.sh /usr/lib/rc/sh/supervise-daemon.sh 2>/dev/null | sed -n 1p || true)
+  if [[ -z "$helper" ]] || ! grep -q -- '--capabilities' "$helper" || ! grep -q libcap "$(command -v supervise-daemon || echo /sbin/supervise-daemon)" 2>/dev/null; then
+    log_warn '这个系统的 OpenRC 不能给普通用户传递权限，sing-box 继续以 root 运行。'
+    user=root caps=''
+  fi
+  write_openrc_supervised_service \
+    "$SBM_OPENRC_DIR/$(service_native_name "$SBM_SERVICE")" \
+    'sb-manager sing-box' 'sb-manager managed sing-box service' \
+    "$SBM_SING_BOX_BIN" "run -c $SBM_CONFIG" "$user" \
+    "$SBM_SINGBOX_LOG" "$SBM_SINGBOX_ERROR_LOG" 'after firewall' '' "$SBM_VAR" '' '' "$caps"
+}

@@ -8,7 +8,7 @@ SBM_LIB="${SBM_LIB:-${SBM_PREFIX}/lib/sb-manager}"
 SBM_BIN_DIR="${SBM_BIN_DIR:-${SBM_PREFIX}/bin}"
 if [[ -z ${SBM_VERSION:-} ]]; then
   if [[ -r "$SBM_LIB/VERSION" ]]; then SBM_VERSION=$(tr -d '[:space:]' <"$SBM_LIB/VERSION" 2>/dev/null || true); fi
-  SBM_VERSION=${SBM_VERSION:-0.1.0-alpha.170}
+  SBM_VERSION=${SBM_VERSION:-0.1.0-alpha.171}
 fi
 SBM_ETC="${SBM_ETC:-/etc/sb-manager}"
 SBM_VAR="${SBM_VAR:-/var/lib/sb-manager}"
@@ -53,6 +53,8 @@ SBM_SINGBOX_ERROR_LOG="${SBM_SINGBOX_ERROR_LOG:-$SBM_LOG_DIR/sing-box.err.log}"
 SBM_CORE_LABEL=sing-box
 SBM_CORE_BIN="$SBM_SING_BOX_BIN"
 SBM_CORE_LOG="$SBM_SINGBOX_LOG"
+# shellcheck disable=SC2034
+SBM_CORE_AMBIENT=1 # see runtime-security.sh
 SBM_CORE_ERROR_LOG="$SBM_SINGBOX_ERROR_LOG"
 SBM_PRODUCT_TITLE='SB Manager'
 SBM_SUBSTORE_DEFAULT_PORT=3001

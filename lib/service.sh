@@ -297,8 +297,9 @@ service_failure_report() {
 
 
 write_openrc_supervised_service() {
-  local path=$1 name=$2 description=$3 command=$4 args=$5 user=$6 stdout_log=$7 stderr_log=$8 dependency=${9:-net} start_post=${10:-} home=${11:-$SBM_VAR} start_pre_extra=${12:-} foreground_args=${13:-} foreground_line=''
+  local path=$1 name=$2 description=$3 command=$4 args=$5 user=$6 stdout_log=$7 stderr_log=$8 dependency=${9:-net} start_post=${10:-} home=${11:-$SBM_VAR} start_pre_extra=${12:-} foreground_args=${13:-} capabilities=${14:-} foreground_line=''
   [[ -z "$foreground_args" ]] || foreground_line="command_args_foreground=\"$foreground_args\""
+  [[ -z "$capabilities" ]] || foreground_line+="${foreground_line:+$'\n'}capabilities=\"$capabilities\""
   mkdir -p "$(dirname "$path")" "$SBM_LOG_DIR"
   cat >"$path" <<EOF_OPENRC
 #!/sbin/openrc-run
@@ -322,7 +323,7 @@ depend() {
 }
 
 start_pre() {
-  checkpath --directory --mode 0750 --owner "$user:$user" "$SBM_LOG_DIR"
+  checkpath --directory --mode 0750 --owner "root:$([[ "$user" == root ]] && printf %s "$SBM_SERVICE_USER" || printf %s "$user")" "$SBM_LOG_DIR"
   checkpath --file --mode 0640 --owner "$user:$user" "$stdout_log"
   checkpath --file --mode 0640 --owner "$user:$user" "$stderr_log"
   ${start_pre_extra}

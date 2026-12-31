@@ -30,9 +30,19 @@ _caddy_apt_enroll() {
   log_ok '官方 APT Caddy 已接入 sb update 和现有每日任务。'
 }
 
+# A program that has only just been downloaded runs without privileges until it
+# has been checked: callers set CADDY_PROBE_USER to the account to use. Paths
+# and arguments are fixed safe words.
+caddy_probe() {
+  if [[ -z ${CADDY_PROBE_USER:-} ]]; then "$@"
+  elif command_exists runuser; then runuser -u "$CADDY_PROBE_USER" -- env HOME="${CADDY_PROBE_HOME:-/nonexistent}" "$@"
+  elif command_exists su; then su -s /bin/sh -c "HOME=${CADDY_PROBE_HOME:-/nonexistent} exec $*" "$CADDY_PROBE_USER"
+  else log_error '缺少 runuser/su，无法以低权限检查 Caddy 候选程序。'; return 1; fi
+}
+
 caddy_version() {
   local version
-  version=$("$1" version 2>/dev/null | awk 'NR==1 {print $1}') || return 1
+  version=$(caddy_probe "$1" version 2>/dev/null | awk 'NR==1 {print $1}') || return 1
   [[ "$version" =~ ^v2\.[0-9]+\.[0-9]+$ ]] || { log_error 'Caddy 程序缺少可识别的正式版本信息。'; return 1; }
   printf '%s\n' "${version#v}"
 }
@@ -49,7 +59,7 @@ caddy_latest_version() {
 caddy_verify_modules() {
   local reference=$1 candidate=$2 expected actual module
   expected=$("$reference" list-modules 2>/dev/null | awk '$1 ~ /^[a-z0-9_]+[.]/ {print $1}') || return 1
-  actual=$("$candidate" list-modules 2>/dev/null | awk '$1 ~ /^[a-z0-9_]+[.]/ {print $1}') || return 1
+  actual=$(CADDY_PROBE_USER=$SBM_SERVICE_USER caddy_probe "$candidate" list-modules 2>/dev/null | awk '$1 ~ /^[a-z0-9_]+[.]/ {print $1}') || return 1
   grep -Fx caddy.listeners.layer4 <<<"$actual" >/dev/null || { log_error '候选 Caddy 缺少 L4 模块。'; return 1; }
   while IFS= read -r module; do
     [[ -z "$module" ]] || grep -Fx "$module" <<<"$actual" >/dev/null || {
@@ -60,7 +70,7 @@ caddy_verify_modules() {
 
 caddy_store_binary() {
   local binary=$1 version digest directory target
-  version=$(caddy_version "$binary") || return 1
+  version=$(CADDY_PROBE_USER=$SBM_SERVICE_USER caddy_version "$binary") || return 1
   digest=$(sha256sum "$binary" | awk '{print $1}') || return 1
   directory="$SBM_CADDY_STORE/$version-${digest:0:16}"
   target="$directory/caddy"
@@ -97,8 +107,9 @@ caddy_download_candidate() (
     [[ "$package" =~ ^[A-Za-z0-9_./~-]+$ ]] || { log_error '现有 Caddy 模块来源无法安全识别。'; return 1; }
     query+=(--data-urlencode "p=$package")
   done < <({ awk 'NF==3 && $3 ~ /\// && $3!="github.com/caddyserver/caddy/v2" {print $3}' <<<"$output"; printf '%s\n' github.com/mholt/caddy-l4; } | sort -u)
-  mkdir -p "$SBM_CACHE" || return 1
-  work=$(mktemp -d "$SBM_CACHE/caddy-download.XXXXXX") || return 1
+  # Beside the installed versions: the service account can reach it there.
+  install -d -m 0755 "$SBM_PREFIX/lib/sb-manager-web" "$SBM_CADDY_STORE" || return 1
+  work=$(mktemp -d "$SBM_CADDY_STORE/.download.XXXXXX") && chmod 0755 "$work" || return 1
   trap 'rm -rf -- "$work"' EXIT
   log_info '从 Caddy 官方 HTTPS 构建接口下载带现有模块的候选程序；不在 VPS 编译。'
   if ! curl -fSL --silent --show-error --proto '=https' --proto-redir '=https' --tlsv1.2 \
@@ -110,7 +121,7 @@ caddy_download_candidate() (
   (( size > 1024 && size <= 134217728 )) || { log_error 'Caddy 下载大小异常，未执行候选程序。'; return 1; }
   python3 "$SBM_LIB/libexec/caddy_package.py" elf "$work/caddy" "$arch" || return 1
   chmod 0755 "$work/caddy" || return 1
-  version=$(caddy_version "$work/caddy") || return 1
+  version=$(CADDY_PROBE_USER=$SBM_SERVICE_USER caddy_version "$work/caddy") || return 1
   [[ -z "$expected" || "$version" == "$expected" ]] || { log_error "官方构建返回 $version，尚未提供预期的 $expected；保留现有程序。"; return 1; }
   version_ge "$version" "$(caddy_version "$reference")" || { log_error '候选 Caddy 版本较旧，拒绝自动降级。'; return 1; }
   caddy_verify_modules "$reference" "$work/caddy" || return 1
@@ -128,8 +139,11 @@ caddy_context() {
 }
 
 caddy_validate_candidate() {
-  local binary=$1 config=$2 log="$SBM_RUN/caddy-candidate.log"
-  "$binary" validate --adapter caddyfile --config "$config" >"$log" 2>&1 || {
+  local binary=$1 config=$2 log="$SBM_RUN/caddy-candidate.log" user=''
+  # As the account that will run it, which may read all the site needs.
+  if [[ $(init_system 2>/dev/null || true) == systemd ]]; then user=$(systemctl show caddy.service -p User --value 2>/dev/null || true); fi
+  [[ "$user" != root ]] || user=''
+  CADDY_PROBE_USER=$user CADDY_PROBE_HOME=$([[ -z "$user" ]] || getent passwd "$user" | cut -d: -f6) caddy_probe "$binary" validate --adapter caddyfile --config "$config" >"$log" 2>&1 || {
     log_error "候选 Caddy 无法加载网站配置，未切换；日志：$log"; return 1;
   }
 }
@@ -211,13 +225,13 @@ _caddy_switch() {
   fi
   [[ "$target" =~ ^/[A-Za-z0-9_./+-]+$ && "$config" =~ ^/[A-Za-z0-9_./+-]+$ ]] || return 1
   if [[ "$mode" == rollback ]]; then
-    "$target" list-modules | grep -Fx caddy.listeners.layer4 >/dev/null || return 1
+    CADDY_PROBE_USER=$SBM_SERVICE_USER caddy_probe "$target" list-modules | grep -Fx caddy.listeners.layer4 >/dev/null || return 1
   else caddy_verify_modules "$old" "$target" || return 1; fi
   caddy_service_can_execute "$target" "$backend" || {
     log_error "Caddy 服务用户无法执行候选程序，未切换；日志：$SBM_RUN/caddy-exec.log"; return 1;
   }
   caddy_validate_candidate "$target" "$config" || return 1
-  version=$(caddy_version "$target") || return 1
+  version=$(CADDY_PROBE_USER=$SBM_SERVICE_USER caddy_version "$target") || return 1
   digest=$(sha256sum "$target" | awk '{print $1}') || return 1
   if [[ "$managed" == true ]]; then
     canonical=$(jq -r '.binary' <<<"$context"); method=$(jq -r '.method' <<<"$context")

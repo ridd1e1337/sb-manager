@@ -2,7 +2,7 @@
 
 `sb-manager` 是只使用 sing-box 内核的一键安装与多协议节点管理脚本（VLESS 也由 sing-box 运行），支持 systemd 和 OpenRC，并提供可选的新 VPS 基础初始化。安装后运行 `sb`，按面板提示添加节点、申请证书和导入客户端。
 
-当前版本：`0.1.0-alpha.170`
+当前版本：`0.1.0-alpha.171`
 
 仅作落地的入站可在 Remix 新建或编辑时关闭「同步到 Sub-Store」，或在 `node add` 时加 `--substore-sync off`。已有入站用 `sb node set ID --substore-sync off` 关闭，换成 `on` 恢复。默认开启。手动分享和本机订阅不受影响。
 
@@ -125,7 +125,7 @@ sb warp --register                                 # WARP（sing-box WireGuard e
 sb outbound add hk --json '{"type":"socks","server":"1.2.3.4","server_port":1080}'
 sb outbound sub add air https://example.com/sub    # 导入机场订阅为出站 + urltest 分组 air
 sb route add --domain geosite:openai --to warp     # geosite/geoip 由 sing-box 下载 rule-set 并缓存
-sb route add --ip geoip:private --to block
+sb route private allow                              # 允许节点用户访问这台机器的 127.0.0.1 和内网；默认禁止，分享用户始终禁止
 sb chain hop                                       # 在下一台机器上运行：给出可供上一跳连接的出站（含凭据）
 sb chain set hk2us --hops @hops.json --name "US LA HK转发"   # 在入口机器上运行：专用用户依次经过这些出站
 sb chain set ai --hops @hops.json --domains openai.com,chatgpt.com   # 只让这些网站经过它们出去

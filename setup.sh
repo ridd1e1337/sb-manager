@@ -386,11 +386,7 @@ EOF_JOB
 
 write_openrc_runtime() {
   mkdir -p "$SBM_OPENRC_DIR" "$SBM_LOG_DIR"
-  write_openrc_supervised_service \
-    "$SBM_OPENRC_DIR/$(service_native_name "$SBM_SERVICE")" \
-    'sb-manager sing-box' 'sb-manager managed sing-box service' \
-    "$SBM_SING_BOX_BIN" "run -c $SBM_CONFIG" root \
-    "$SBM_SINGBOX_LOG" "$SBM_SINGBOX_ERROR_LOG" 'after firewall'
+  core_openrc_service_write
   write_periodic_job daily sb-core-update "$SBM_BIN_DIR/sb core auto"
   write_periodic_job daily sb-acme-renew "$SBM_BIN_DIR/sb cert renew --quiet"
   write_periodic_job 15min sb-traffic-sync "$SBM_BIN_DIR/sb traffic tick"
@@ -429,7 +425,7 @@ $SBM_LOG_DIR/*.log {
   missingok
   notifempty
   copytruncate
-  su $SBM_SERVICE_USER $SBM_SERVICE_USER
+  su root $SBM_SERVICE_USER
 }
 EOF_LOGROTATE
   chmod 0644 "$SBM_LOGROTATE_FILE"
@@ -594,7 +590,12 @@ fi
 chown root:"$SBM_SERVICE_USER" "$SBM_ETC" "$SBM_GENERATED_DIR" "$SBM_CERTS" 2>/dev/null || true
 chown root:"$SBM_SERVICE_USER" "$SBM_VAR" 2>/dev/null || true
 chown root:root "$SBM_RUN" 2>/dev/null || true
-chown "$SBM_SERVICE_USER":"$SBM_SERVICE_USER" "$SBM_VAR/dashboard" "$SBM_LOG_DIR" 2>/dev/null || true
+chown "$SBM_SERVICE_USER":"$SBM_SERVICE_USER" "$SBM_VAR/dashboard" 2>/dev/null || true
+# Root writes in the log directory, so the services only get to read it.
+chown root:"$SBM_SERVICE_USER" "$SBM_LOG_DIR" 2>/dev/null || true
+rm -f "$SBM_LOG_DIR/substore-remote.log" "$SBM_VAR"/sing-box/guest-block-*.json*
+# Written by a core that ran as root (OpenRC, older versions).
+[[ ! -d "$SBM_VAR/sing-box" ]] || chown -hR "$SBM_SERVICE_USER":"$SBM_SERVICE_USER" "$SBM_VAR/sing-box" "$SBM_VAR/dashboard" 2>/dev/null || true
 [[ ! -d "$SBM_VAR/cloudflared-home" ]] || chown "$SBM_SERVICE_USER":"$SBM_SERVICE_USER" "$SBM_VAR/cloudflared-home" 2>/dev/null || true
 chmod 0750 "$SBM_ETC" "$SBM_GENERATED_DIR" "$SBM_CERTS" "$SBM_VAR" "$SBM_VAR/dashboard" "$SBM_LOG_DIR"
 [[ ! -d "$SBM_VAR/cloudflared-home" ]] || chmod 0750 "$SBM_VAR/cloudflared-home"

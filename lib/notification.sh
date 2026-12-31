@@ -112,22 +112,23 @@ notification_send() {
     return $?
   fi
   require_command curl
+  # The bot token and the webhook address reach curl through a file descriptor, never argv.
   case "$provider" in
     telegram)
       response=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-        --request POST "https://api.telegram.org/bot$(jq -r '.bot_token' <<<"$secret")/sendMessage" \
+        --request POST --config <(jq -r '"url = " + (("https://api.telegram.org/bot"+.bot_token+"/sendMessage")|tojson)' <<<"$secret") \
         --data-urlencode "chat_id=$(jq -r '.chat_id' <<<"$secret")" --data-urlencode "text=$message") || return 1
       jq -e '.ok==true' <<<"$response" >/dev/null 2>&1 || return 1
       ;;
     wecom)
       curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
         -H 'Content-Type: application/json' --data "$(jq -n --arg message "$message" '{msgtype:"text",text:{content:$message}}')" \
-        "$(jq -r '.webhook_url' <<<"$secret")" >/dev/null
+        --config <(jq -r '"url = " + (.webhook_url|tojson)' <<<"$secret") >/dev/null
       ;;
     webhook)
       curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
         -H 'Content-Type: application/json' --data "$(jq -n --arg event "$event" --arg message "$message" --arg now "$(now_iso)" '{source:"sb-manager",event:$event,message:$message,timestamp:$now}')" \
-        "$(jq -r '.webhook_url' <<<"$secret")" >/dev/null
+        --config <(jq -r '"url = " + (.webhook_url|tojson)' <<<"$secret") >/dev/null
       ;;
     *) return 1 ;;
   esac

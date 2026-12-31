@@ -12,7 +12,7 @@
 # exit is not "direct" the guests follow it and are not counted at all.
 #
 # Setting a mark needs CAP_NET_ADMIN. The service gets it from a drop-in that
-# exists only while there are guests; under OpenRC the core runs as root.
+# exists only while there are guests, under OpenRC from the service script.
 
 SBM_GUEST_TABLE="${SBM_GUEST_TABLE:-sb_manager_guest}"
 SBM_GUEST_USAGE="${SBM_GUEST_USAGE:-$SBM_VAR/guest-usage.json}"
@@ -24,7 +24,8 @@ SBM_GUEST_SIG="${SBM_GUEST_SIG:-$SBM_RUN/guest-table.sig}"
 SBM_GUEST_API="${SBM_GUEST_API:-$SBM_SECRETS/guest-api.json}"
 # Addresses a guest may not come from: one local rule-set each. sing-box
 # reloads the file by itself, so a change needs no restart.
-SBM_GUEST_BLOCKS="${SBM_GUEST_BLOCKS:-$SBM_VAR/sing-box}"
+# The service only reads the directory: root writes there.
+SBM_GUEST_BLOCKS="${SBM_GUEST_BLOCKS:-$SBM_VAR/guest-blocks}"
 
 # Protocols where one more user leaves the existing credentials as they are.
 SBM_GUEST_JQ_OK='
@@ -49,7 +50,8 @@ guest_engine_direct() { [[ $(jq -r '((.routing // {}).default // {}).outbound //
 # Can the service mark packets? Without the privilege a marked outbound could
 # not connect at all, so none is written then and the guests go uncounted.
 guest_engine_can_mark() {
-  [[ $(effective_init_system 2>/dev/null || true) != systemd || -s "$SBM_GUEST_DROPIN" ]]
+  if [[ $(effective_init_system 2>/dev/null || true) == systemd ]]; then [[ -s "$SBM_GUEST_DROPIN" ]]
+  else grep -Eq '^command_user="root:|^capabilities=.*cap_net_admin' "$SBM_OPENRC_DIR/$(service_native_name "$SBM_SERVICE")" 2>/dev/null; fi
 }
 
 guest_engine_has_list() { "$SBM_SING_BOX_BIN" version 2>/dev/null | grep -q with_clash_api; }
@@ -69,7 +71,7 @@ guest_engine_api() {
 # One file per enabled guest; the documentation address stands for "nobody".
 guest_engine_write_blocks() {
   local state=$1 id body file
-  install -d -m 0750 "$SBM_GUEST_BLOCKS" && set_owner_if_exists "$SBM_SERVICE_USER" "$SBM_GUEST_BLOCKS" || return 1
+  install -d -m 0755 "$SBM_GUEST_BLOCKS" || return 1
   while IFS=$'\t' read -r id body; do
     [[ -n "$id" ]] || continue
     file="$SBM_GUEST_BLOCKS/guest-block-$id.json"
@@ -164,7 +166,8 @@ guest_traffic_checkpoint_unlocked() {
 }
 
 guest_engine_signature() {
-  jq -r --argjson base "$SBM_GUEST_MARK_BASE" '[(.guests // [])[] | "\(.id):\($base+.mark)"] | sort | join(" ")' "$SBM_STATE"
+  # "v2": changes with the rules below, so that tables made earlier are rebuilt.
+  jq -r --argjson base "$SBM_GUEST_MARK_BASE" '[(.guests // [])[] | "\(.id):\($base+.mark)"] | sort | if length>0 then "v2 "+join(" ") else "" end' "$SBM_STATE"
 }
 
 # Make the counting table match the guests. It is rebuilt only when the set of
@@ -189,6 +192,9 @@ guest_traffic_reconcile_unlocked() {
       "add table inet \($t)",
       "add chain inet \($t) output { type filter hook output priority 5; policy accept; }",
       "add chain inet \($t) input { type filter hook input priority 5; policy accept; }",
+      # Routing checks where a guest wants to go once per connection; a UDP one may name other addresses later.
+      "add rule inet \($t) output meta mark \($base+1)-\($base+4095) ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 168.63.129.16, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 224.0.0.0/4 } drop",
+      "add rule inet \($t) output meta mark \($base+1)-\($base+4095) ip6 daddr { ::/127, fc00::/7, fe80::/10, ff00::/8 } drop",
       ((.guests // [])[] | ($base+.mark) as $m | ($usage[0].guests[.id] // {}) as $u |
         "add counter inet \($t) g_\(.id)_up { packets 0 bytes \($u.upload_bytes // 0) }",
         "add counter inet \($t) g_\(.id)_down { packets 0 bytes \($u.download_bytes // 0) }",
@@ -217,8 +223,10 @@ guest_engine_usage() {
     [[ -n "$live" ]] || live='{}'
     if guest_engine_direct "$SBM_STATE" && guest_engine_can_mark && [[ $(jq -r '.epoch' <<<"$stored") != '' ]]; then metered=true; fi
   fi
-  jq -nc --argjson stored "$stored" --argjson live "$live" --argjson metered "$metered" '
-    {epoch:$stored.epoch, metered:$metered,
+  # uncounted: rules that may send guests out through another exit, past the counters.
+  jq -nc --argjson stored "$stored" --argjson live "$live" --argjson metered "$metered" \
+    --argjson uncounted "$(jq '[(.routing.rules // [])[] | select(.outbound!="block" and .user==null)] | length' "$SBM_STATE")" '
+    {epoch:$stored.epoch, metered:$metered, uncounted:$uncounted,
      guests:([($stored.guests|keys[]), ($live|keys[])] | unique | map({key:., value:{
        upload_bytes:([($stored.guests[.].upload_bytes // 0), ($live[.].upload_bytes // 0)]|max),
        download_bytes:([($stored.guests[.].download_bytes // 0), ($live[.].download_bytes // 0)]|max)}}) | from_entries)}'
@@ -233,7 +241,10 @@ guest_engine_prepare() {
   if ! command_exists nft && declare -F dependency_require_feature >/dev/null 2>&1; then
     dependency_require_feature traffic || log_warn '没有 nftables，这台机器上的分享用户不计流量。'
   fi
-  [[ $(effective_init_system 2>/dev/null || true) == systemd ]] || return 0
+  if [[ $(effective_init_system 2>/dev/null || true) != systemd ]]; then
+    guest_engine_can_mark || core_openrc_service_write "$candidate"
+    return
+  fi
   if [[ ! -s "$SBM_GUEST_DROPIN" ]]; then
     mkdir -p "$(dirname "$SBM_GUEST_DROPIN")" || return 1
     printf '# sb-manager: guests leave through marked outbounds (sb guest).\n[Service]\nAmbientCapabilities=CAP_NET_ADMIN\nCapabilityBoundingSet=CAP_NET_ADMIN\n' >"$SBM_GUEST_DROPIN" || return 1
@@ -244,7 +255,8 @@ guest_engine_prepare() {
 
 guest_engine_uninstall() {
   if guest_engine_table_exists; then nft delete table inet "$SBM_GUEST_TABLE" >/dev/null 2>&1 || true; fi
-  rm -f "$SBM_GUEST_DROPIN" "$SBM_GUEST_SIG" "$SBM_GUEST_USAGE" "$SBM_GUEST_API" "$SBM_GUEST_BLOCKS"/guest-block-*.json
+  rm -f "$SBM_GUEST_DROPIN" "$SBM_GUEST_SIG" "$SBM_GUEST_USAGE" "$SBM_GUEST_API" "$SBM_GUEST_BLOCKS"/guest-block-*.json "$SBM_VAR"/sing-box/guest-block-*.json*
+  rmdir "$SBM_GUEST_BLOCKS" 2>/dev/null || true
   rmdir "$(dirname "$SBM_GUEST_DROPIN")" 2>/dev/null || true
 }
 
@@ -261,5 +273,8 @@ guest_engine_after() {
   if [[ $(jq '(.guests // [])|length' "$SBM_STATE") == 0 && -e "$SBM_GUEST_DROPIN" ]]; then
     rm -f "$SBM_GUEST_DROPIN"; rmdir "$(dirname "$SBM_GUEST_DROPIN")" 2>/dev/null || true
     service_reload_manager || true
+  elif [[ $(jq '(.guests // [])|length' "$SBM_STATE") == 0 && $(effective_init_system 2>/dev/null || true) == openrc ]] \
+    && grep -q '^capabilities=.*cap_net_admin' "$SBM_OPENRC_DIR/$(service_native_name "$SBM_SERVICE")" 2>/dev/null; then
+    core_openrc_service_write || true
   fi
 }

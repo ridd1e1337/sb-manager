@@ -48,6 +48,7 @@ singbox_routing_validate_state() {
       and ([.node,.user,.domain,.ip,.network,.port]|map(select(.!=null))|length)>0)
     and (($r.default // null)==null or ($r.default|target_ok))
     and (($r.domain_strategy // "AsIs")|IN("AsIs","IPIfNonMatch"))
+    and (($r.private // "block")|IN("allow","block"))
     and (($r.dns // null)==null or ($r.dns.servers|type=="array" and length>0 and length<=8))
   ' "$state" >/dev/null || { log_error 'sing-box 出站/路由状态无效：请检查出站、分组、规则与默认出口引用。'; return 1; }
 }
@@ -97,6 +98,48 @@ singbox_routing_render() {
       final: ((($r.default // {}).outbound // "direct") | if .=="block" then "direct" else . end),
       dns_servers: ($r.dns.servers // null)
     }' "$state"
+}
+
+# What the machine's own exits must not reach for the people who use its nodes:
+# this host itself, its private networks and the cloud's metadata services
+# (169.254.169.254, 100.100.100.200, 168.63.129.16, 192.0.0.192).
+SINGBOX_PRIVATE_CIDR='["0.0.0.0/8","100.64.0.0/10","168.63.129.16/32","192.0.0.0/24","::ffff:0:0/96"]'
+
+# Put those checks into rendered routing: in front of every rule that sends
+# traffic out here ("direct", or an outbound of that type) without naming the
+# addresses itself, and at the end for what no rule matched. The name is
+# resolved first, with the same strategy the exit would use, so a domain that
+# points inside is caught too; traffic for other exits keeps its name (and so
+# does a group that may pick either: there only bare addresses are checked).
+# Rules with addresses (sb route add --ip …) stay as the operator wrote them,
+# and so do port forwards and VPN clients, which reach inside on purpose.
+# `sb route private allow` lifts the check for everyone but guests.
+singbox_private_guard() {
+  local state=$1 routing=$2
+  jq -c --argjson r "$routing" --argjson cidr "$SINGBOX_PRIVATE_CIDR" --argjson vpn "${SBM_JQ_VPN_TYPES:-[]}" '
+    ((.routing // {}).private=="allow") as $open
+    | [(.guests // [])[] | select(.enabled==true) | "guest-"+.id] as $guests
+    | [.nodes[]? | select(.enabled==true and ((.protocol=="direct") or (.protocol|IN($vpn[])))) | "in-"+.id] as $inside
+    | {ip_is_private:true, ip_cidr:$cidr} as $private
+    | (["direct"] + [$r.outbounds[] | select(.type=="direct") | .tag]) as $exits
+    | ([$r.outbounds[] | select((.type=="urltest" or .type=="selector") and any(.outbounds[]; IN($exits[]))) | .tag]) as $mixed
+    | (if $open then [{auth_user:$guests}] else [] end + if ($inside|length)>0 then [{inbound:$inside, invert:true}] else [] end) as $who
+    # $m: the rule being guarded, {} for "everything that is left".
+    | def guard($m; $to): (if $m=={} then [] else [$m] end) as $match
+        | if ($open and ($guests|length)==0) or ($to|IN($exits[],$mixed[])|not) then []
+          else (if $to|IN($exits[]) then [$m + {action:"resolve"}] else [] end)
+            + [{type:"logical", mode:"and", rules:($match + $who + [$private]), action:"reject"}] end;
+    $r | .rules |= [.[] | . as $rule
+        | (if .action!="route" or .ip_cidr or .ip_is_private or ((.rule_set // [])|any(startswith("geoip-"))) then []
+           else guard($rule|del(.action,.outbound); .outbound) end)[], $rule]
+      | .rules += guard({}; .final)' "$state"
+}
+
+_singbox_route_private() {
+  local value=$1
+  if [[ "$value" == allow ]]; then _singbox_routing_commit '.routing.private="allow"' '' || return 1
+    log_warn '用这台机器节点的人（分享用户除外）现在可以访问它自己的 127.0.0.1 和内网。'
+  else _singbox_routing_commit 'del(.routing.private)' '' || return 1; log_ok '节点用户不能访问这台机器的 127.0.0.1、内网和云厂商元数据地址。'; fi
 }
 
 _singbox_routing_commit() {
@@ -267,6 +310,7 @@ singbox_routing_show() {
     "规则：", (($r.rules // []) | to_entries[] | "  \(.key+1). " + ([.value | to_entries[] | select(.value!=null and .key!="outbound") | "\(.key)=\(.value)"]|join(" ")) + " -> " + .value.outbound),
     "默认出口：" + ($r.default.outbound // "direct"),
     "域名策略：" + ($r.domain_strategy // "AsIs"),
+    "访问本机和内网：" + (if $r.private=="allow" then "允许（分享用户除外）" else "禁止" end),
     "DNS：" + (if $r.dns then ($r.dns.servers|join(",")) else "系统" end)' "$SBM_STATE"
 }
 
@@ -332,8 +376,11 @@ singbox_routing_cli() {
         default) [[ -n "${3:-}" ]] || usage_die '用法：sb route default direct|OUTBOUND|GROUP'; require_root; with_state_transaction route _singbox_route_default "$3";;
         test) shift 2; require_root; singbox_route_test "$@";;
         strategy) singbox_route_strategy "${3:-}";;
+        private)
+          [[ "${3:-}" == allow || "${3:-}" == block ]] || usage_die '用法：sb route private allow|block'
+          require_root; with_state_transaction route _singbox_route_private "$3";;
         ''|show) singbox_routing_show 0;;
-        *) usage_die '用法：sb route add|remove|default|test|strategy ...';;
+        *) usage_die '用法：sb route add|remove|default|test|strategy|private ...';;
       esac;;
     *) usage_die '用法：sb routing|outbound|balancer|route ...';;
   esac
@@ -381,11 +428,11 @@ singbox_route_test() (
   elif [[ "$line" =~ route\(([^\)]+)\) ]]; then chosen=${BASH_REMATCH[1]}
   else chosen=$(jq -r '.final' <<<"$routing"); line=''; fi
   group=$(jq -r --arg t "$chosen" '.outbounds[] | select((.type=="urltest" or .type=="selector") and .tag==$t) | "\(.type)：\(.outbounds|join(","))"' <<<"$routing")
-  # Generated index → the number shown by `sb routing` (a leading resolve
-  # rule is added for IPIfNonMatch).
+  # Generated index → the number shown by `sb routing` (leading resolve and
+  # sniff rules are added where needed).
   local index=''
   if [[ "$line" =~ match\[([0-9]+)\] ]]; then
-    index=$(( BASH_REMATCH[1] + 1 - $(jq '[.rules[0] | select(.action=="resolve")] | length' <<<"$routing") ))
+    index=$(( BASH_REMATCH[1] + 1 - $(jq '[.rules[0:2][] | select(.action=="resolve" or .action=="sniff")] | length' <<<"$routing") ))
   fi
   printf '%s:%s → %s%s%s\n' "$host" "$port" "$chosen" "${group:+（分组 $group，实际成员由分组选择）}" \
     "$([[ -n "$index" ]] && echo "（命中规则 $index）" || echo '（未命中规则，走默认出口）')"

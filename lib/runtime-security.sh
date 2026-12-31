@@ -6,6 +6,8 @@
 # equivalent ambient-capability facility, so only the OpenRC backend uses a
 # file capability on the core executable. Keeping a stale file capability
 # on the systemd backend can make execve fail under NoNewPrivileges/LSM rules.
+# A core that needs a foreign loader on Alpine (SBM_CORE_AMBIENT=1) would lose
+# a file capability on the way; its OpenRC service passes ambient ones instead.
 
 singbox_resolved_binary() {
   local binary=${1:-$SBM_CORE_BIN} target
@@ -31,7 +33,7 @@ clear_singbox_file_capabilities() {
   [[ -n "$caps" ]] || return 0
   command_exists setcap || die "检测到 $SBM_CORE_LABEL 文件能力，但缺少 setcap，无法安全清理：$target"
   setcap -r "$target" || die "无法清除 $SBM_CORE_LABEL 文件能力：$target"
-  log_info "已清除 systemd 后端不需要的 $SBM_CORE_LABEL 文件能力：$target"
+  log_info "已清除不需要的 $SBM_CORE_LABEL 文件能力：$target"
 }
 
 apply_singbox_bind_capability() {
@@ -56,7 +58,8 @@ prepare_singbox_binary_for_backend() {
       clear_singbox_file_capabilities "$target"
       ;;
     openrc)
-      apply_singbox_bind_capability "$target"
+      if [[ ${SBM_CORE_AMBIENT:-0} == 1 ]]; then clear_singbox_file_capabilities "$target"
+      else apply_singbox_bind_capability "$target"; fi
       ;;
     none|'')
       ;;

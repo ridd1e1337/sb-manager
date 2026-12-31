@@ -11,6 +11,8 @@
 
 SBM_SUBSTORE_REMOTE_SECRET="${SBM_SUBSTORE_REMOTE_SECRET:-$SBM_SECRETS/substore-remote.json}"
 SBM_SUBSTORE_REMOTE_HASH="${SBM_SUBSTORE_REMOTE_HASH:-$SBM_VAR/substore-remote.hash}"
+# Written by root, so not in the log directory of the services.
+SBM_SUBSTORE_REMOTE_LOG="${SBM_SUBSTORE_REMOTE_LOG:-$SBM_VAR/substore-remote.log}"
 
 substore_remote_default_name() {
   local name
@@ -103,9 +105,8 @@ substore_remote_auto_push() {
   [[ "${SBM_SUBSTORE_REMOTE_PUSHING:-0}" == 0 ]] || return 0
   if [[ -r "$SBM_SUBSTORE_REMOTE_HASH" ]] \
      && [[ "$(<"$SBM_SUBSTORE_REMOTE_HASH")" == "$(substore_remote_fingerprint) $(jq -r '.name' "$SBM_SUBSTORE_REMOTE_SECRET")" ]]; then return 0; fi
-  mkdir -p "$SBM_LOG_DIR" 2>/dev/null || true
   SBM_SUBSTORE_REMOTE_PUSHING=1 nohup "$SBM_LIB/sb" substore remote push --auto \
-    </dev/null >"$SBM_LOG_DIR/substore-remote.log" 2>&1 9>&- &
+    </dev/null >"$SBM_SUBSTORE_REMOTE_LOG" 2>&1 9>&- &
   disown 2>/dev/null || true
 }
 
@@ -140,8 +141,8 @@ substore_remote_status_json() {
   local last='' err=''
   if ! substore_remote_configured; then jq -n --arg host "$(substore_remote_default_name)" '{connected:false,default_name:$host}'; return 0; fi
   [[ ! -r "$SBM_SUBSTORE_REMOTE_HASH" ]] || last=$(date -u -r "$SBM_SUBSTORE_REMOTE_HASH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || true)
-  if [[ -s "$SBM_LOG_DIR/substore-remote.log" ]] && grep -q 'FAIL' "$SBM_LOG_DIR/substore-remote.log"; then
-    err=$(grep -m1 'FAIL' "$SBM_LOG_DIR/substore-remote.log" | sed 's/^\[FAIL\] //')
+  if [[ -s "$SBM_SUBSTORE_REMOTE_LOG" ]] && grep -q 'FAIL' "$SBM_SUBSTORE_REMOTE_LOG"; then
+    err=$(grep -m1 'FAIL' "$SBM_SUBSTORE_REMOTE_LOG" | sed 's/^\[FAIL\] //')
   fi
   jq --arg last "$last" --arg err "$err" --arg host "$(jq -r '.url | capture("^https?://(?<h>[^/]+)").h // ""' "$SBM_SUBSTORE_REMOTE_SECRET" 2>/dev/null || true)" \
     '{connected:true, name, display:(.display // .name), tags:(.tags // []), host:$host,
@@ -174,12 +175,12 @@ substore_remote_cli() {
       if substore_remote_configured; then
         jq -r '"中心 Sub-Store：已连接（地址含后端路径，已隐藏）","来源名：\(.name)（显示名 \(.display // .name)）","新建时的标签：\(if (.tags|length)>0 then (.tags|join(",")) else "无" end)"' "$SBM_SUBSTORE_REMOTE_SECRET"
         if [[ -r "$SBM_SUBSTORE_REMOTE_HASH" ]]; then printf '上次推送：%s\n' "$(date -r "$SBM_SUBSTORE_REMOTE_HASH" '+%F %T' 2>/dev/null)"; fi
-        if [[ -s "$SBM_LOG_DIR/substore-remote.log" ]] && grep -q 'FAIL' "$SBM_LOG_DIR/substore-remote.log"; then
-          printf '最近一次自动推送失败：%s\n' "$(grep -m1 'FAIL' "$SBM_LOG_DIR/substore-remote.log" | sed 's/^\[FAIL\] //')"
+        if [[ -s "$SBM_SUBSTORE_REMOTE_LOG" ]] && grep -q 'FAIL' "$SBM_SUBSTORE_REMOTE_LOG"; then
+          printf '最近一次自动推送失败：%s\n' "$(grep -m1 'FAIL' "$SBM_SUBSTORE_REMOTE_LOG" | sed 's/^\[FAIL\] //')"
         fi
         printf '节点变化后自动推送。\n'
       else printf '中心 Sub-Store：未连接。连接后本机节点会作为一个来源自动同步到那里。\n'; fi;;
-    disable) require_root; rm -f "$SBM_SUBSTORE_REMOTE_SECRET" "$SBM_SUBSTORE_REMOTE_HASH" "$SBM_LOG_DIR/substore-remote.log"; log_ok '已断开中心 Sub-Store（中心那边已有的来源保留，可在网页里删除）。';;
+    disable) require_root; rm -f "$SBM_SUBSTORE_REMOTE_SECRET" "$SBM_SUBSTORE_REMOTE_HASH" "$SBM_SUBSTORE_REMOTE_LOG"; log_ok '已断开中心 Sub-Store（中心那边已有的来源保留，可在网页里删除）。';;
     *) usage_die '用法：sb substore remote set URL [--name N] [--display D] [--tag T]|push|status|disable';;
   esac
 }

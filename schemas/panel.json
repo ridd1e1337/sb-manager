@@ -592,6 +592,15 @@
          "default.balancer"
         ],
         "empty": "直连"
+       },
+       {
+        "label": "访问本机和内网",
+        "path": "private",
+        "map": {
+         "allow": "允许",
+         "block": "禁止"
+        },
+        "empty": "禁止"
        }
       ]
      },
@@ -754,6 +763,34 @@
          "kind": "text",
          "required": true,
          "placeholder": "example.com"
+        }
+       ]
+      },
+      {
+       "label": "本机和内网",
+       "args": [
+        "route",
+        "private",
+        "{mode}"
+       ],
+       "fields": [
+        {
+         "key": "mode",
+         "label": "节点用户能否访问这台机器自己的 127.0.0.1 和内网",
+         "kind": "radio",
+         "required": true,
+         "value": "block",
+         "options": [
+          {
+           "value": "block",
+           "label": "禁止"
+          },
+          {
+           "value": "allow",
+           "label": "允许"
+          }
+         ],
+         "note": "分享用户始终禁止"
         }
        ]
       }
