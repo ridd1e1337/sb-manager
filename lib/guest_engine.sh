@@ -68,7 +68,7 @@ guest_usage_init() {
 # {ID: {upload_bytes, download_bytes}} as the kernel has them now.
 guest_engine_counters() {
   nft -j list counters table inet "$SBM_GUEST_TABLE" 2>/dev/null | jq -c '
-    [.nftables[]?.counter? | select(.name|test("^g_[a-z0-9]+_(up|down)$"))
+    [.nftables[]? | .counter? | objects | select(.name|test("^g_[a-z0-9]+_(up|down)$"))
       | (.name|capture("^g_(?<id>[a-z0-9]+)_(?<dir>up|down)$")) as $n | {id:$n.id, dir:$n.dir, bytes}]
     | group_by(.id) | map({key:.[0].id, value:{
         upload_bytes:([.[]|select(.dir=="up").bytes]|add // 0),
