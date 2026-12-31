@@ -37,7 +37,7 @@ _substore_remote_links() {
   # export while eligible nodes exist is a failure.
   [[ -s "$out" ]] && return 0
   jq -e 'any(.nodes[]?; .enabled and .substore_sync!="off" and
-      (.protocol|IN("direct","tunnel","wireguard","openvpn","masque","ikev2","sstp")|not) and any(.users[]?; .enabled)) | not' "$SBM_STATE" >/dev/null ||
+      (.protocol|IN("direct","tunnel","wireguard","openvpn","masque","ikev2","sstp")|not) and any(.users[]?; .enabled and (.id|startswith("guest-")|not))) | not' "$SBM_STATE" >/dev/null ||
     { log_error '本机节点的链接没有导出成功，中心 Sub-Store 保持原样。'; return 1; }
 }
 
@@ -50,9 +50,11 @@ substore_remote_fingerprint() {
       if (.cf_panel // .cf_preferred // "")!="" and
          (any(.nodes[]?; .cloudflare==true) or .tunnel.mode=="managed")
       then "cf-export-v2" else empty end,
-      del(.created_at, .updated_at, .health, .notifications, .api, .realm, .routing, .manager_version, .certificates)
+      # Guests (guest.sh) are not in these links: adding or stopping one changes nothing here.
+      (del(.created_at, .updated_at, .health, .notifications, .api, .realm, .routing, .manager_version, .certificates, .guests)
+        | .nodes |= map(.users |= map(select(.id|startswith("guest-")|not))))
     ' "$SBM_STATE"
-    find "$SBM_SECRETS/users" "$SBM_SECRETS/nodes" -type f -printf '%P %T@ %s\n' 2>/dev/null | LC_ALL=C sort
+    find "$SBM_SECRETS/users" "$SBM_SECRETS/nodes" -type f ! -name 'guest-*' -printf '%P %T@ %s\n' 2>/dev/null | LC_ALL=C sort
   } | sha256sum | awk '{print $1}'
 }
 

@@ -187,6 +187,9 @@ traffic_checkpoint_unlocked() {
   mv -f "$next" "$SBM_TRAFFIC_USAGE"
   rm -f "$tmp"
   if declare -F traffic_groups_checkpoint >/dev/null 2>&1; then traffic_groups_checkpoint || return 1; fi
+  # Per-guest counters (guest.sh) are saved with the rest; a failure there
+  # must not stop the operation that asked for the checkpoint.
+  if declare -F guest_traffic_checkpoint_unlocked >/dev/null 2>&1; then guest_traffic_checkpoint_unlocked || log_warn '分享用户的流量计数保存失败。'; fi
 }
 
 traffic_validate_state() {
@@ -359,7 +362,8 @@ traffic_reconcile_unlocked() {
   [[ "$checkpoint" == 0 ]] || traffic_checkpoint_unlocked
   traffic_reset_due_unlocked
   if declare -F shaping_reconcile_unlocked >/dev/null 2>&1; then shaping_reconcile_unlocked || return 1; fi
-  traffic_apply_unlocked
+  traffic_apply_unlocked || return 1
+  if declare -F guest_traffic_reconcile_unlocked >/dev/null 2>&1; then guest_traffic_reconcile_unlocked || true; fi
 }
 
 traffic_reconcile() { with_lock traffic_reconcile_unlocked 1; }
@@ -378,6 +382,7 @@ traffic_tick_unlocked() {
     || { (( active > 0 )) && ! traffic_runtime_complete; }; then
     traffic_apply_unlocked
   fi
+  if declare -F guest_traffic_reconcile_unlocked >/dev/null 2>&1; then guest_traffic_reconcile_unlocked || true; fi
   if declare -F notification_traffic_check_unlocked >/dev/null 2>&1; then
     notification_traffic_check_unlocked || true
   fi

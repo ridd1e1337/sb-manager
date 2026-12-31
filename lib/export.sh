@@ -11,7 +11,7 @@ source "${BASH_SOURCE[0]%.sh}_engine.sh"
 # default addresses). Loops export it once so each link reuses it.
 share_cache_context() {
   [[ -z "${SBM_SHARE_CONTEXT:-}" ]] || { printf '%s\n' "$SBM_SHARE_CONTEXT"; return 0; }
-  jq -c 'del(.nodes, .created_at, .updated_at, .health, .notifications, .manager_version)' "$SBM_STATE"
+  jq -c 'del(.nodes, .guests, .created_at, .updated_at, .health, .notifications, .manager_version)' "$SBM_STATE"
 }
 
 # Cache base ("DIR/KEY") for every client file exported for one node user. The
@@ -57,7 +57,8 @@ node_share_uri() {
     _node_share_uri "$@"; return $?
   fi
   node=$(state_get_node "$id") && context=$(share_cache_context) || { _node_share_uri "$@"; return $?; }
-  read -r key _ < <({ printf '%s\0' "uri $SBM_VERSION" "$context" "$node" "$user_id"
+  # A guest's link is named with the label the panel asked for (guest.sh).
+  read -r key _ < <({ printf '%s\0' "uri $SBM_VERSION" "$context" "$node" "$user_id" "${SBM_LINK_LABEL:-}"
     cat "$SBM_SECRETS/users/$id/$user_id.json" "$(state_secret_path "$id")" 2>/dev/null || true; } | sha256sum)
   file="$cache/$key.link"
   if [[ -s "$file" ]]; then printf '%s\n' "$(<"$file")"; return 0; fi
@@ -78,7 +79,7 @@ node_share_uri() {
 node_share_json() {
   local id=$1 user_id=${2:-} node protocol text dir err rc=0 uri='' note='' fields='[]' files='[]' entry name label
   node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
-  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true) | .id) // empty' <<<"$node")
+  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | .id) // empty' <<<"$node")
   [[ -n "$user_id" ]] || die "节点没有启用用户：$id"
   err=$(mktemp) || return 1
   protocol=$(jq -r '.protocol' <<<"$node"); dir="$SBM_EXPORTS/nodes/$id/$user_id"
@@ -102,7 +103,7 @@ node_share_json() {
   fi
   jq -n --argjson node "$node" --arg user "$user_id" --arg uri "$uri" --arg note "$note" --arg text "$text" --argjson fields "$fields" --argjson files "$files" '
     {id:$node.id, name:($node.name // $node.id), protocol:$node.protocol, user:$user,
-     users:[$node.users[] | select(.enabled==true) | {id, name:(.name // .id)}],
+     users:[$node.users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | {id, name:(.name // .id)}],
      uri:$uri, note:$note, fields:$fields, files:$files,
      text:($text | gsub("\u001b\\[[0-9;]*m"; "") | gsub("^\\s+|\\s+$"; ""))}'
 }
@@ -137,7 +138,7 @@ export_all_outbounds() {
         continue
       fi
       arr=$(jq -c --argjson x "$ob" '. + ($x | if type=="array" then . else [.] end)' <<<"$arr")
-    done < <(jq -r '.users[] | select(.enabled==true) | .id' <<<"$node")
+    done < <(jq -r '.users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | .id' <<<"$node")
   done < <(jq -c '.nodes[]? | select(.enabled==true)' "$SBM_STATE")
   [[ "$arr" != '[]' ]] || { log_error '没有可导出的 sing-box 节点。'; return 1; }
   printf '%s\n' "$arr" | jq . >"$out"; chmod 0600 "$out"
@@ -146,7 +147,7 @@ export_all_outbounds() {
 
 export_node_client_config() {
   local id=$1 user_id=${2:-} output=${3:-}
-  [[ -n "$user_id" ]] || user_id=$(jq -r --arg id "$id" 'first(.nodes[]|select(.id==$id)|.users[]|select(.enabled)|.id) // empty' "$SBM_STATE")
+  [[ -n "$user_id" ]] || user_id=$(jq -r --arg id "$id" 'first(.nodes[]|select(.id==$id)|.users[]|select(.enabled and (.id|startswith("guest-")|not))|.id) // empty' "$SBM_STATE")
   [[ -n "$user_id" ]] || die '该节点没有启用用户，无法生成客户端配置。'
   [[ -n "$output" ]] || output="$SBM_EXPORTS/nodes/$id/$user_id/client.json"
   export_client_config "$output" mixed hijack '' "$id" "$user_id"
@@ -163,7 +164,7 @@ export_mihomo_client_config() (
         proxies=$(jq --argjson proxy "$proxy" '. + [$proxy]' <<<"$proxies") || return 1
       elif [[ -n "$selected_node" ]]; then return 1
       else log_warn "mihomo 配置已排除无法转换的节点：$id/$user_id。"; fi
-    done < <(jq -r --arg user "$selected_user" '.users[]|select(if $user=="" then .enabled else .id==$user end)|.id' <<<"$node")
+    done < <(jq -r --arg user "$selected_user" '.users[]|select(if $user=="" then .enabled and (.id|startswith("guest-")|not) else .id==$user end)|.id' <<<"$node")
   done < <(jq -c --arg id "$selected_node" '.nodes[]?|select(if $id=="" then .enabled else .id==$id end)' "$SBM_STATE")
   [[ "$proxies" != '[]' ]] || { log_error '没有可导出的 mihomo 节点。'; return 1; }
   tmp=$(mktemp "$(dirname "$output")/.mihomo-client.XXXXXX") || return 1

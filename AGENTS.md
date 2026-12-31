@@ -31,6 +31,10 @@ Treat backups, exports, API tokens, node credentials, and private keys as secret
 
 `sb chain` (`lib/singbox_routing.sh`) is what the panel's 「线路」 page builds a chain proxy with. It keeps no state of its own: outbounds `chain-ID-N`, the user `chain-ID` and one `user` rule. With `--domains` there is no user: one `domain` rule sends those sites through the hops, placed after the chains' `user` rules and before all others. Links of such a user carry the user's name (`_node_share_uri`), which the Sub-Store naming script recognises. sing-box only; xray-manager has no counterpart.
 
+## Guests
+
+`sb guest` (`lib/guest.sh`, shared; `lib/guest_engine.sh`, per core) is what the panel's 「分享」 page gives each friend credentials of their own with. `.guests` holds `{id,name,enabled,mark}`; each guest is the user `guest-ID` on every node that takes one more user without changing existing links and is not opted out of Sub-Store. `guest apply` reads the whole wanted list on stdin and is asked every minute, so it must return without the lock or a restart when nothing differs. `guest list --json` (`epoch`, `metered`, per guest `upload_bytes` / `download_bytes` / `links`) is read by remix `internal/panel/guest.go`; add fields, never rename. Here a guest leaves through the outbound `guest:ID` with `routing_mark`, after every `sb route` rule, and the nft table `sb_manager_guest` counts by mark; the service gets `CAP_NET_ADMIN` from a drop-in only while guests exist, and no marked outbound is written without it. Every export for the admin (links, subscriptions, the Sub-Store source, `user list`) skips `guest-*` users.
+
 ## Files Shared With xray-manager
 
 The modules listed in `shared-files.txt` do not depend on the proxy core and exist once: here. `./sync-shared.sh` writes the copy in `../xraymanager`, replacing only the product names (`sb-manager` → `xray-manager`, the word `sb` → `xm`); `./sync-shared.sh --check` reports copies that differ.

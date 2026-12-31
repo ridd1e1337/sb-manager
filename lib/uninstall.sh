@@ -94,6 +94,7 @@ uninstall_manager() {
     fi
     traffic_delete_table_unlocked || true
   fi
+  if declare -F guest_engine_uninstall >/dev/null 2>&1; then guest_engine_uninstall || true; fi
   if [[ "$SBM_SKIP_INIT" != 1 ]]; then
     service_disable "$SBM_TUNNEL_SERVICE" || true
     service_stop "$SBM_TUNNEL_SERVICE" || true

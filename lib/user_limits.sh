@@ -136,6 +136,7 @@ user_limit_cli() {
 user_stats_json() {
   jq --arg f "${1:-}" '[
     .nodes[]? | select($f=="" or .id==$f) | .id as $n | .protocol as $p | .users[] |
+    select(.id|startswith("guest-")|not) |
     {node:$n,user:.id,name,protocol:$p,enabled,limits:(.limits // null)}]' "$SBM_STATE"
 }
 

@@ -15,6 +15,7 @@ lib/dependencies.sh
 lib/expiry.sh
 lib/export.sh
 lib/firewall.sh
+lib/guest.sh
 lib/health.sh
 lib/hysteria2_tuning.sh
 lib/maintenance.sh

@@ -174,12 +174,15 @@ node_public_port_patch() {
 }
 
 node_user_list() {
-  local node_id=$1 json=${2:-0} node
+  local node_id=$1 json=${2:-0} node guests
   node=$(state_get_node "$node_id"); [[ -n "$node" ]] || die "节点不存在：$node_id"
-  if [[ "$json" == 1 ]]; then jq '.users' <<<"$node"; return $?; fi
+  # Guests (guest.sh) are managed from the panel's 分享 page and listed by `guest list`.
+  if [[ "$json" == 1 ]]; then jq '[.users[] | select(.id|startswith("guest-")|not)]' <<<"$node"; return $?; fi
   printf '%-18s %-8s %s\n' 'USER_ID' '状态' '名称'
-  jq -r '.users[] | [.id,(if .enabled then "启用" else "停用" end),.name] | @tsv' <<<"$node" |
+  jq -r '.users[] | select(.id|startswith("guest-")|not) | [.id,(if .enabled then "启用" else "停用" end),.name] | @tsv' <<<"$node" |
     while IFS=$'\t' read -r id enabled name; do printf '%-18s %-8s %s\n' "$id" "$enabled" "$name"; done
+  guests=$(jq '[.users[] | select(.id|startswith("guest-"))] | length' <<<"$node")
+  [[ "$guests" == 0 ]] || printf '另有 %s 个分享用户，在网页面板的「分享」页管理。\n' "$guests"
 }
 
 node_user_add() { with_state_transaction user-add _node_user_add "$@"; }

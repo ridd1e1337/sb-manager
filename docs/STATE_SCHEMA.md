@@ -7,7 +7,7 @@ Simplified example:
 ```json
 {
   "schema_version": 2,
-  "manager_version": "0.1.0-alpha.165",
+  "manager_version": "0.1.0-alpha.166",
   "settings": {
     "log_level": "info",
     "default_server_address": "edge.example.com",
@@ -283,6 +283,11 @@ quota_mode,reset_day}`. Members must have traffic accounting enabled and cannot
 belong to two groups. Group counters live in `traffic-usage.json.groups`, using
 the same cycle/upload/download fields as node counters, and survive membership
 changes. Group and node billing cycles are independent.
+
+`guests` is an optional array of `{id,name,enabled,mark}` written by
+`guest apply` from the panel's list. Each one is the user `guest-ID` on every
+eligible node; `mark` numbers its traffic counters, kept in
+`guest-usage.json` (`epoch` changes when the counters start again).
 
 `shaping:{enabled,interface,capacity_bps}` configures optional downstream tc
 shaping. Original qdiscs and the last applied plan are protected runtime recovery

@@ -237,6 +237,10 @@ render_config_from_state() {
   [[ "$api_enabled" != true ]] || api_secret=$(state_get_secret api | jq -r '.secret')
   local routing='{"outbounds":[],"endpoints":[],"rules":[],"rule_set":[],"final":"direct","dns_servers":null}'
   if declare -F singbox_routing_render >/dev/null 2>&1; then routing=$(singbox_routing_render "$state") || return 1; fi
+  # Guests leave through outbounds of their own, after every other rule (guest_engine.sh).
+  if declare -F guest_engine_render >/dev/null 2>&1; then
+    routing=$(jq -c --argjson guest "$(guest_engine_render "$state")" '.outbounds += $guest.outbounds | .rules += $guest.rules' <<<"$routing") || return 1
+  fi
   # Remote rule-sets are cached by sing-box itself in a service-writable dir.
   local rule_sets; rule_sets=$(jq '.rule_set|length' <<<"$routing")
   if [[ "$rule_sets" != 0 && "$SBM_SKIP_INIT" != 1 ]]; then

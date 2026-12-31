@@ -147,6 +147,7 @@ state_validate() {
   _state_validate_spawn user_limits_validate_state '用户限额状态无效。'
   _state_validate_spawn xray_routing_validate_state 'Xray 路由状态无效。'
   _state_validate_spawn telegram_bot_validate_state 'Telegram 机器人状态无效。'
+  _state_validate_spawn guest_validate_state '分享用户状态无效。'
   _state_validate_spawn state_validate_schema "状态文件结构无效或字段不符合 schema v2：$f"
   _state_validate_spawn reality_site_validate_state ''
   _state_validate_spawn reality_origin_validate_state ''

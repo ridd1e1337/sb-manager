@@ -7,12 +7,14 @@ _node_share_uri() {
   local id=$1 user_id=${2:-} node user secret node_secret='{}' protocol
   node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
   if declare -F nginx_stream_public_node >/dev/null 2>&1; then node=$(nginx_stream_public_node "$node"); fi
-  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true) | .id) // empty' <<<"$node")
+  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | .id) // empty' <<<"$node")
   [[ -n "$user_id" ]] || die "节点没有启用用户：$id"
   user=$(state_get_user "$id" "$user_id"); secret=$(jq -s '.[0]+.[1]' <(printf '%s\n' "$user") <(state_get_user_secret "$id" "$user_id"))
   [[ ! -r $(state_secret_path "$id") ]] || node_secret=$(state_get_secret "$id")
   # A chain leaves from another machine, so its link carries the chain's own name.
   [[ "$user_id" != chain-* ]] || node=$(jq -c --argjson u "$user" '.name=$u.name' <<<"$node")
+  # A guest's link says which machine it is on: the panel's label comes first (guest.sh).
+  [[ "$user_id" != guest-* || -z "${SBM_LINK_LABEL:-}" ]] || node=$(jq -c --arg l "$SBM_LINK_LABEL" '.name=$l+(.name // .id)' <<<"$node")
   protocol=$(jq -r '.protocol' <<<"$node")
   case "$protocol" in
     vmess-ws-cf) protocol_vmess_share "$node" "$secret" "$node_secret" ;;
@@ -37,7 +39,7 @@ node_client_outbound() {
   local id=$1 user_id=${2:-} node user secret node_secret='{}' protocol outbound tag override
   node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
   if declare -F nginx_stream_public_node >/dev/null 2>&1; then node=$(nginx_stream_public_node "$node"); fi
-  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true) | .id) // empty' <<<"$node")
+  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | .id) // empty' <<<"$node")
   [[ -n "$user_id" ]] || die "节点没有启用用户：$id"
   user=$(state_get_user "$id" "$user_id"); secret=$(jq -s '.[0]+.[1]' <(printf '%s\n' "$user") <(state_get_user_secret "$id" "$user_id"))
   [[ ! -r $(state_secret_path "$id") ]] || node_secret=$(state_get_secret "$id")
@@ -76,7 +78,7 @@ node_substore_line() {
   local id=$1 user_id=${2:-} node user secret node_secret='{}' protocol
   node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
   if declare -F nginx_stream_public_node >/dev/null 2>&1; then node=$(nginx_stream_public_node "$node"); fi
-  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true) | .id) // empty' <<<"$node")
+  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | .id) // empty' <<<"$node")
   [[ -n "$user_id" ]] || die "节点没有启用用户：$id"
   protocol=$(jq -r '.protocol' <<<"$node")
   if [[ "$protocol" != snell ]]; then
@@ -126,7 +128,7 @@ export_substore_links() {
   done < <(jq -r --arg scope "${2:-local}" '.nodes[]? | select(.enabled==true)
     | select(.protocol|IN("direct","wireguard","openvpn","masque","ikev2","sstp")|not)
     | select($scope!="remote" or .substore_sync!="off")
-    | . as $n | .users[] | select(.enabled==true) | [$n.id, .id, ($n|tojson)] | join("\u001f")' "$SBM_STATE")
+    | . as $n | .users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | [$n.id, .id, ($n|tojson)] | join("\u001f")' "$SBM_STATE")
   chmod 0600 "$tmp" "$excluded"
   mv "$tmp" "$output"
   mv "$excluded" "$(dirname "$output")/substore.excluded"
@@ -156,7 +158,7 @@ node_share() {
   local id=$1 qr=${2:-0} user_id=${3:-} uri out_dir outbound node user secret node_secret protocol native substore_line profile_ready=0 surge_ready=0
   node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
   if declare -F nginx_stream_public_node >/dev/null 2>&1; then node=$(nginx_stream_public_node "$node"); fi
-  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true) | .id) // empty' <<<"$node")
+  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | .id) // empty' <<<"$node")
   [[ -n "$user_id" ]] || die "节点没有启用用户：$id"
   state_user_exists "$id" "$user_id" || die "用户不存在：$id/$user_id"
   protocol=$(jq -r '.protocol' <<<"$node")
@@ -254,7 +256,7 @@ node_share_all() (
           printf '%s\n' "$native" >>"$surge_tmp" || return 1
         else unsupported+=" $id/$user_id"; fi
       fi
-    done < <(jq -r '.users[] | select(.enabled==true) | .id' <<<"$node")
+    done < <(jq -r '.users[] | select(.enabled==true and (.id|startswith("guest-")|not)) | .id' <<<"$node")
   done < <(jq -c '.nodes[]? | select(.enabled==true)' "$SBM_STATE")
   chmod 0600 "$tmp" "$surge_tmp" "$display_tmp" || return 1
   mv "$tmp" "$file" && mv "$surge_tmp" "$surge_file" || return 1
@@ -292,7 +294,7 @@ export_client_config() {
         continue
       fi
       outbounds=$(jq -c --argjson x "$ob" '. + ($x | if type=="array" then . else [.] end)' <<<"$outbounds")
-    done < <(jq -r --arg user "$selected_user" '.users[] | select(if $user=="" then .enabled==true else .id==$user end) | .id' <<<"$node")
+    done < <(jq -r --arg user "$selected_user" '.users[] | select(if $user=="" then .enabled==true and (.id|startswith("guest-")|not) else .id==$user end) | .id' <<<"$node")
   done < <(jq -c --arg id "$selected_node" '.nodes[]? | select(if $id=="" then .enabled==true else .id==$id end)' "$SBM_STATE")
   [[ "$outbounds" != '[]' ]] || { log_error '没有可导出的 sing-box 节点。'; return 1; }
   final=$(jq -r 'first(.[]?.tag) // "direct"' <<<"$outbounds")
@@ -332,7 +334,7 @@ node_mihomo_client_outbound() {
   local id=$1 user_id=${2:-} node outbound result
   node=$(state_get_node "$id") || return 1
   [[ -n "$node" ]] || return 1
-  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[]|select(.enabled)|.id) // empty' <<<"$node")
+  [[ -n "$user_id" ]] || user_id=$(jq -r 'first(.users[]|select(.enabled and (.id|startswith("guest-")|not))|.id) // empty' <<<"$node")
   [[ -n "$user_id" ]] || return 1
   if [[ $(jq -r '.protocol' <<<"$node") == wireguard ]]; then
     if declare -F nginx_stream_public_node >/dev/null 2>&1; then node=$(nginx_stream_public_node "$node"); fi

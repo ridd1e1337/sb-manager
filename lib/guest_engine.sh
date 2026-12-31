@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+# Core-specific part of guest.sh (which loads this file): which nodes take a
+# guest, and how a guest's traffic is counted with sing-box.
+#
+# Official sing-box builds have no per-user counters. Each guest therefore
+# leaves through a direct outbound of its own that marks its packets
+# (routing_mark), one routing rule sends everything the guest signs in with
+# there, and an nftables table counts the marked packets and their replies.
+# The rule comes after the routing rules of `sb route`, so those still apply
+# (and what they send elsewhere is not counted); when the machine's default
+# exit is not "direct" the guests follow it and are not counted at all.
+#
+# Setting a mark needs CAP_NET_ADMIN. The service gets it from a drop-in that
+# exists only while there are guests; under OpenRC the core runs as root.
+
+SBM_GUEST_TABLE="${SBM_GUEST_TABLE:-sb_manager_guest}"
+SBM_GUEST_USAGE="${SBM_GUEST_USAGE:-$SBM_VAR/guest-usage.json}"
+SBM_GUEST_MARK_BASE="${SBM_GUEST_MARK_BASE:-1735720960}" # 0x67750000
+SBM_GUEST_DROPIN="${SBM_GUEST_DROPIN:-$SBM_SYSTEMD_DIR/$SBM_SERVICE.d/20-guest.conf}"
+SBM_GUEST_SIG="${SBM_GUEST_SIG:-$SBM_RUN/guest-table.sig}"
+
+# Protocols where one more user leaves the existing credentials as they are.
+SBM_GUEST_JQ_OK='
+  def guest_ok:
+    (.protocol|IN("anytls","hysteria2","trojan","tuic","vless","vmess","hysteria","naive","vmess-ws-cf","vless-ws-cf"))
+    or (.protocol=="shadowsocks" and (.credential_mode // "legacy")=="multi");
+'
+
+guest_engine_direct() { [[ $(jq -r '((.routing // {}).default // {}).outbound // "direct"' "$1") == direct ]]; }
+
+# Can the service mark packets? Without the privilege a marked outbound could
+# not connect at all, so none is written then and the guests go uncounted.
+guest_engine_can_mark() {
+  [[ $(effective_init_system 2>/dev/null || true) != systemd || -s "$SBM_GUEST_DROPIN" ]]
+}
+
+# {outbounds, rules} added to the sing-box configuration for the guests.
+guest_engine_render() {
+  local state=$1
+  if ! guest_engine_direct "$state" || ! guest_engine_can_mark; then printf '{"outbounds":[],"rules":[]}\n'; return 0; fi
+  jq -c --argjson base "$SBM_GUEST_MARK_BASE" '
+    [(.guests // [])[] | select(.enabled==true)] as $g
+    | {outbounds:[$g[] | {type:"direct",tag:("guest:"+.id),routing_mark:($base+.mark)}],
+       rules:[$g[] | {auth_user:["guest-"+.id],action:"route",outbound:("guest:"+.id)}]}' "$state"
+}
+
+guest_engine_table_exists() { command_exists nft && nft list table inet "$SBM_GUEST_TABLE" >/dev/null 2>&1; }
+
+guest_usage_validate() {
+  jq -e 'type=="object" and .schema_version==1 and (.epoch|type=="string" and length>0) and (.guests|type=="object")
+    and all(.guests[]; type=="object" and all((.upload_bytes,.download_bytes); type=="number" and floor==. and .>=0))' "$1" >/dev/null 2>&1
+}
+
+# The ledger: what each guest has moved since it was added. A new epoch tells
+# the panel that the numbers started again.
+guest_usage_init() {
+  local tmp
+  if [[ -e "$SBM_GUEST_USAGE" ]]; then
+    guest_usage_validate "$SBM_GUEST_USAGE" && return 0
+    log_warn "分享用户的流量账本损坏，已重新开始：$SBM_GUEST_USAGE"
+  fi
+  mkdir -p "$(dirname "$SBM_GUEST_USAGE")" || return 1
+  tmp=$(mktemp "$(dirname "$SBM_GUEST_USAGE")/.guest-usage.XXXXXX") || return 1
+  jq -n --arg epoch "$(random_hex 8)" '{schema_version:1,epoch:$epoch,guests:{}}' >"$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$SBM_GUEST_USAGE" || { rm -f "$tmp"; return 1; }
+}
+
+# {ID: {upload_bytes, download_bytes}} as the kernel has them now.
+guest_engine_counters() {
+  nft -j list counters table inet "$SBM_GUEST_TABLE" 2>/dev/null | jq -c '
+    [.nftables[]?.counter? | select(.name|test("^g_[a-z0-9]+_(up|down)$"))
+      | (.name|capture("^g_(?<id>[a-z0-9]+)_(?<dir>up|down)$")) as $n | {id:$n.id, dir:$n.dir, bytes}]
+    | group_by(.id) | map({key:.[0].id, value:{
+        upload_bytes:([.[]|select(.dir=="up").bytes]|add // 0),
+        download_bytes:([.[]|select(.dir=="down").bytes]|add // 0)}}) | from_entries'
+}
+
+# Copy the kernel's counters into the ledger and forget guests that are gone.
+guest_traffic_checkpoint_unlocked() {
+  local live='{}' tmp
+  [[ -n $(jq -r '(.guests // [])[0].id // empty' "$SBM_STATE" 2>/dev/null) || -e "$SBM_GUEST_USAGE" ]] || return 0
+  guest_usage_init || return 1
+  if guest_engine_table_exists; then live=$(guest_engine_counters) || live='{}'; fi
+  [[ -n "$live" ]] || live='{}'
+  tmp=$(mktemp "$(dirname "$SBM_GUEST_USAGE")/.guest-usage.XXXXXX") || return 1
+  jq --argjson live "$live" --slurpfile state "$SBM_STATE" '
+    ([($state[0].guests // [])[].id]) as $ids
+    | .guests = ([$ids[] as $id | {key:$id, value:{
+        upload_bytes:([(.guests[$id].upload_bytes // 0), ($live[$id].upload_bytes // 0)]|max),
+        download_bytes:([(.guests[$id].download_bytes // 0), ($live[$id].download_bytes // 0)]|max)}}] | from_entries)
+  ' "$SBM_GUEST_USAGE" >"$tmp" && guest_usage_validate "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$SBM_GUEST_USAGE" || { rm -f "$tmp"; return 1; }
+}
+
+guest_engine_signature() {
+  jq -r --argjson base "$SBM_GUEST_MARK_BASE" '[(.guests // [])[] | "\(.id):\($base+.mark)"] | sort | join(" ")' "$SBM_STATE"
+}
+
+# Make the counting table match the guests. It is rebuilt only when the set of
+# guests changed (or it is missing, as after a reboot); the counters start from
+# the ledger, which the caller has just brought up to date.
+guest_traffic_reconcile_unlocked() {
+  local sig script
+  sig=$(guest_engine_signature) || return 0
+  if [[ -z "$sig" ]]; then
+    if guest_engine_table_exists; then nft delete table inet "$SBM_GUEST_TABLE" >/dev/null 2>&1 || true; fi
+    rm -f "$SBM_GUEST_SIG" "$SBM_GUEST_USAGE"
+    return 0
+  fi
+  command_exists nft || return 0
+  if guest_engine_table_exists && [[ -r "$SBM_GUEST_SIG" && "$(<"$SBM_GUEST_SIG")" == "$sig" ]]; then return 0; fi
+  [[ "$SBM_GUEST_TABLE" =~ ^[a-zA-Z_][a-zA-Z0-9_]{0,47}$ ]] || { log_warn "无效 nftables 表名：$SBM_GUEST_TABLE"; return 0; }
+  guest_traffic_checkpoint_unlocked || return 0
+  script=$(mktemp "$SBM_RUN/guest-rules.XXXXXX") || return 0
+  {
+    if guest_engine_table_exists; then printf 'delete table inet %s\n' "$SBM_GUEST_TABLE"; fi
+    jq -r --arg t "$SBM_GUEST_TABLE" --argjson base "$SBM_GUEST_MARK_BASE" --slurpfile usage "$SBM_GUEST_USAGE" '
+      "add table inet \($t)",
+      "add chain inet \($t) output { type filter hook output priority 5; policy accept; }",
+      "add chain inet \($t) input { type filter hook input priority 5; policy accept; }",
+      ((.guests // [])[] | ($base+.mark) as $m | ($usage[0].guests[.id] // {}) as $u |
+        "add counter inet \($t) g_\(.id)_up { packets 0 bytes \($u.upload_bytes // 0) }",
+        "add counter inet \($t) g_\(.id)_down { packets 0 bytes \($u.download_bytes // 0) }",
+        "add rule inet \($t) output meta mark \($m) ct mark set meta mark counter name g_\(.id)_up",
+        "add rule inet \($t) input ct mark \($m) counter name g_\(.id)_down")' "$SBM_STATE"
+  } >"$script"
+  if nft -f "$script" 2>"$script.err"; then
+    (umask 077; printf '%s\n' "$sig" >"$SBM_GUEST_SIG")
+  else
+    log_warn "无法建立分享用户的流量计数：$(tr '\n' ' ' <"$script.err" | cut -c1-200)"
+    rm -f "$SBM_GUEST_SIG"
+  fi
+  rm -f "$script" "$script.err"
+  return 0
+}
+
+# What guest.sh reports: counted now when the table is there, otherwise the
+# ledger as it was last written.
+guest_engine_usage() {
+  local stored='{"epoch":"","guests":{}}' live='{}' metered=false
+  if [[ -s "$SBM_GUEST_USAGE" ]] && guest_usage_validate "$SBM_GUEST_USAGE"; then stored=$(jq -c '{epoch,guests}' "$SBM_GUEST_USAGE"); fi
+  if guest_engine_table_exists; then
+    live=$(guest_engine_counters) || live='{}'
+    [[ -n "$live" ]] || live='{}'
+    if guest_engine_direct "$SBM_STATE" && guest_engine_can_mark && [[ $(jq -r '.epoch' <<<"$stored") != '' ]]; then metered=true; fi
+  fi
+  jq -nc --argjson stored "$stored" --argjson live "$live" --argjson metered "$metered" '
+    {epoch:$stored.epoch, metered:$metered,
+     guests:([($stored.guests|keys[]), ($live|keys[])] | unique | map({key:., value:{
+       upload_bytes:([($stored.guests[.].upload_bytes // 0), ($live[.].upload_bytes // 0)]|max),
+       download_bytes:([($stored.guests[.].download_bytes // 0), ($live[.].download_bytes // 0)]|max)}}) | from_entries)}'
+}
+
+# Before the new configuration is installed: the tools and the privilege the
+# marked outbounds need.
+guest_engine_prepare() {
+  local candidate=$1
+  [[ "$SBM_SKIP_INIT" != 1 ]] || return 0
+  if [[ $(jq '(.guests // [])|length' "$candidate") == 0 ]]; then return 0; fi
+  if ! command_exists nft && declare -F dependency_require_feature >/dev/null 2>&1; then
+    dependency_require_feature traffic || log_warn '没有 nftables，这台机器上的分享用户不计流量。'
+  fi
+  [[ $(effective_init_system 2>/dev/null || true) == systemd ]] || return 0
+  if [[ ! -s "$SBM_GUEST_DROPIN" ]]; then
+    mkdir -p "$(dirname "$SBM_GUEST_DROPIN")" || return 1
+    printf '# sb-manager: guests leave through marked outbounds (sb guest).\n[Service]\nAmbientCapabilities=CAP_NET_ADMIN\nCapabilityBoundingSet=CAP_NET_ADMIN\n' >"$SBM_GUEST_DROPIN" || return 1
+    chmod 0644 "$SBM_GUEST_DROPIN"
+    service_reload_manager || return 1
+  fi
+}
+
+guest_engine_uninstall() {
+  if guest_engine_table_exists; then nft delete table inet "$SBM_GUEST_TABLE" >/dev/null 2>&1 || true; fi
+  rm -f "$SBM_GUEST_DROPIN" "$SBM_GUEST_SIG" "$SBM_GUEST_USAGE"
+  rmdir "$(dirname "$SBM_GUEST_DROPIN")" 2>/dev/null || true
+}
+
+# After the list changed: without guests the extra privilege goes away again
+# (the running service keeps it until its next restart).
+guest_engine_after() {
+  [[ "$SBM_SKIP_INIT" != 1 ]] || return 0
+  if [[ $(jq '(.guests // [])|length' "$SBM_STATE") == 0 && -e "$SBM_GUEST_DROPIN" ]]; then
+    rm -f "$SBM_GUEST_DROPIN"; rmdir "$(dirname "$SBM_GUEST_DROPIN")" 2>/dev/null || true
+    service_reload_manager || true
+  fi
+}
