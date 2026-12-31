@@ -123,7 +123,9 @@ guest_traffic_reconcile_unlocked() {
         "add rule inet \($t) output meta mark \($m) ct mark set meta mark counter name g_\(.id)_up",
         "add rule inet \($t) input ct mark \($m) counter name g_\(.id)_down")' "$SBM_STATE"
   } >"$script"
-  if nft -f "$script" 2>"$script.err"; then
+  # Where the kernel may not load modules by itself, the one for "ct mark" is loaded here.
+  if nft -f "$script" 2>"$script.err" \
+    || { command_exists modprobe && modprobe nft_ct >/dev/null 2>&1 && nft -f "$script" 2>"$script.err"; }; then
     (umask 077; printf '%s\n' "$sig" >"$SBM_GUEST_SIG")
   else
     log_warn "无法建立分享用户的流量计数：$(tr '\n' ' ' <"$script.err" | cut -c1-200)"
