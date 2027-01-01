@@ -510,6 +510,7 @@ state_runtime_required() {
 singbox_service_reconcile() {
   local restart=${1:-1}
   [[ "$SBM_SKIP_INIT" == "1" ]] && return 0
+  [[ ! -e "$SBM_RESTART_PENDING" ]] || restart=1
   service_exists "$SBM_SERVICE" || return 0
   if ! state_runtime_required; then
     service_disable "$SBM_SERVICE" && service_stop "$SBM_SERVICE" || return 1
@@ -522,6 +523,7 @@ singbox_service_reconcile() {
   service_restart "$SBM_SERVICE" && service_wait_active "$SBM_SERVICE" 20 || {
     service_failure_report "$SBM_SERVICE"; return 1;
   }
+  rm -f "$SBM_RESTART_PENDING"
 }
 
 # sing-box watches certificate_path and key_path and reloads them itself, so a

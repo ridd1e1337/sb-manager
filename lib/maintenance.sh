@@ -196,6 +196,8 @@ maintenance_run() (
   if declare -F render_cache_prune >/dev/null 2>&1; then render_cache_prune; fi
   if declare -F vless_cache_prune >/dev/null 2>&1; then vless_cache_prune; fi
   with_lock _maintenance_run || return $?
+  if declare -F guest_engine_quiet >/dev/null 2>&1; then guest_engine_quiet || true; fi
+  core_restart_quiet || true
   if declare -F public_ip_auto_check >/dev/null 2>&1; then public_ip_auto_check || true; fi
   if declare -F reality_origin_maintain >/dev/null 2>&1; then reality_origin_maintain || true; fi
 )

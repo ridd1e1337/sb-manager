@@ -179,6 +179,10 @@ render_config_from_state() {
   local mux_config
   local state=$1 output=$2 node node_id credentials node_secret inbound inbounds='[]' log_level api_enabled api_secret api_port dashboard strategy dns_optimistic dns_optimistic_timeout dns_timeout dns_advanced core_version realm_enabled realm_listen realm_port realm_url realm_token realm_user realm_max realm_domain
   validate_state_semantics "$state" || return 1
+  # Guests are rendered by number, prepared ones included (guest_engine.sh).
+  local expanded="$SBM_RUN/guest-state.$$.json"
+  (umask 077; guest_engine_expand "$state" >"$expanded") && guest_engine_slots_fill "$expanded" || { rm -f "$expanded"; return 1; }
+  state=$expanded
   mux_config=$(mux_builtin_config "$state") || return 1
   # Rendered inbounds are cached by content (see render_cache_key), so only
   # changed nodes are rendered again; inbounds are joined in one jq call.
@@ -318,6 +322,7 @@ render_config_from_state() {
       | .dns.servers=($servers + .dns.servers) | .dns.final=$servers[0].tag
     end
   ' >"$output"
+  rm -f "$expanded"
   jq -e . "$output" >/dev/null
 }
 

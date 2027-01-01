@@ -363,7 +363,7 @@ core_auto_update() {
 # keeps the core running as root.
 core_openrc_service_write() {
   local state=${1:-$SBM_STATE} user=$SBM_SERVICE_USER caps='^cap_net_bind_service' helper
-  [[ $(jq '(.guests // [])|length' "$state" 2>/dev/null || echo 0) == 0 ]] || caps+=',^cap_net_admin'
+  ! guest_engine_wanted "$state" || caps+=',^cap_net_admin'
   helper=$(ls /usr/libexec/rc/sh/supervise-daemon.sh /lib/rc/sh/supervise-daemon.sh /usr/lib/rc/sh/supervise-daemon.sh 2>/dev/null | sed -n 1p || true)
   if [[ -z "$helper" ]] || ! grep -q -- '--capabilities' "$helper" || ! grep -q libcap "$(command -v supervise-daemon || echo /sbin/supervise-daemon)" 2>/dev/null; then
     log_warn '这个系统的 OpenRC 不能给普通用户传递权限，sing-box 继续以 root 运行。'

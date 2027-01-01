@@ -662,12 +662,14 @@ service_reload_manager
 # Restarting the core cuts every connection. An update that leaves the program
 # and the unit as they were keeps it running; a changed configuration is then
 # applied below like any other change.
-core_kept=0; core_changed=1
+core_kept=0; core_changed=1; core_deferred=0
 if [[ -n "$SETUP_CORE_SUM" && "$SETUP_CORE_SUM" == "$(service_inputs_sum "$SBM_SERVICE" "$SBM_CORE_BIN")" ]] && service_active "$SBM_SERVICE"; then
   core_kept=1
   if [[ "$SETUP_CONFIG_SUM" == "$(sha256sum "$SBM_CONFIG")" ]]; then
     core_changed=0
     log_info '核心和配置没有变化，保持运行，现有连接不断开。'
+  elif [[ "$NO_START" == 0 ]]; then
+    core_changed=0; core_deferred=1
   fi
 elif service_exists "$SBM_SERVICE"; then
   # Also ends a stale restart loop; the preflight below needs the ports.
@@ -706,9 +708,14 @@ printf '[7/7] 启动服务…\n'
 if [[ "$NO_START" == 0 ]]; then
   scheduler_reconcile
   if (( core_changed )); then SETUP_CORE_TOUCHED=1; fi
+  rm -f "$SBM_RESTART_PENDING"
   if ! runtime_services_reconcile "$core_changed"; then
     runtime_exec_diagnostics "$SBM_SING_BOX_BIN"
     exit 1
+  fi
+  if (( core_deferred )); then
+    touch "$SBM_RESTART_PENDING"
+    log_info '新配置在北京时间 4-6 点或下次修改节点时生效，现在的连接不断开。'
   fi
   if ! nginx_stream_reconcile; then
     runtime_exec_diagnostics "$SBM_SING_BOX_BIN"

@@ -60,12 +60,13 @@ guest_read_want() {
 # number its traffic is counted under) for as long as it exists, and users
 # keep their order, so that asking twice changes nothing.
 guest_plan() {
-  local state=$1 want=$2
-  jq --argjson want "$want" --arg now "$(now_iso)" "$SBM_GUEST_JQ_OK"'
+  local state=$1 want=$2 marks='{"prefer":[],"avoid":[]}'
+  if declare -F guest_engine_marks >/dev/null 2>&1; then marks=$(guest_engine_marks) || return 1; fi
+  jq --argjson want "$want" --argjson m "$marks" --arg now "$(now_iso)" "$SBM_GUEST_JQ_OK"'
     ((.guests // []) | map({key:.id, value:.mark}) | from_entries) as $marks
     | (reduce $want[] as $g ({used:[$want[] | $marks[.id] | select(.!=null)], out:[]};
         if $marks[$g.id] != null then .out += [$g + {mark:$marks[$g.id]}]
-        else (.used) as $used | (first(range(1; 4096) | select(. as $i | ($used|index($i))==null))) as $n
+        else (.used) as $used | (first(($m.prefer[], range(1; 4096)) | select(. as $i | ($used+$m.avoid|index($i))==null))) as $n
           | .used += [$n] | .out += [$g + {mark:$n}] end) | .out) as $guests
     | ($guests | map({key:("guest-"+.id), value:.}) | from_entries) as $by
     | (if ($guests|length)==0 then del(.guests) else .guests=$guests end)
@@ -105,8 +106,10 @@ _guest_apply() {
     log_warn "Shadowsocks 节点 $node_id 已切换到多用户模式，原来的链接需要重新导入。"
   done < <(jq -r --slurpfile was "$SBM_STATE" '([$was[0].nodes[] | select((.credential_mode // "legacy")=="legacy") | .id]) as $legacy
     | .nodes[] | select(.protocol=="shadowsocks" and .credential_mode=="multi" and (.id|IN($legacy[]))) | "\(.id)\t\(.method)"' "$candidate")
+  if declare -F guest_engine_release >/dev/null 2>&1; then guest_engine_release "$candidate" || { rm -f "$candidate"; return 1; }; fi
   while IFS=$'\t' read -r node_id user_id; do
     [[ ! -r $(state_user_secret_path "$node_id" "$user_id") ]] || continue
+    if declare -F guest_engine_claim >/dev/null 2>&1 && guest_engine_claim "$node_id" "$user_id" "$candidate"; then continue; fi
     node=$(state_get_node "$node_id")
     secret=$(node_user_generate_secret "$node" "$user_id") || { rm -f "$candidate"; return 1; }
     # Protocols that sign in with a user name are told apart by it.
@@ -121,7 +124,7 @@ _guest_apply() {
   while IFS= read -r -d '' path; do
     rel=${path#"$SBM_SECRETS/users/"}; rel=${rel%.json}
     grep -Fxq -- "$rel" <<<"$keep" || { rm -f -- "$path"; rm -rf -- "$SBM_EXPORTS/nodes/$rel"; }
-  done < <(find "$SBM_SECRETS/users" -mindepth 2 -maxdepth 2 -type f -name 'guest-*.json' -print0 2>/dev/null)
+  done < <(find "$SBM_SECRETS/users" -mindepth 2 -maxdepth 2 -type f -name 'guest-*.json' ! -name 'guest-slot-*' -print0 2>/dev/null)
   if declare -F guest_engine_after >/dev/null 2>&1; then guest_engine_after || true; fi
 }
 

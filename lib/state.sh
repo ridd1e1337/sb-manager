@@ -7,6 +7,18 @@
 # shellcheck source=/dev/null
 source "${BASH_SOURCE[0]%.sh}_engine.sh"
 
+# A restart of the core cuts every connection. One that can wait (an update
+# that only changed how the configuration is written) waits until the small
+# hours in Beijing, or for the next change that needs a restart anyway.
+SBM_RESTART_PENDING="${SBM_RESTART_PENDING:-$SBM_VAR/core-restart-pending}"
+
+quiet_hours() { case "$(date -u +%H)" in 20|21) return 0;; esac; return 1; }
+
+core_restart_quiet() {
+  [[ -e "$SBM_RESTART_PENDING" ]] && quiet_hours || return 0
+  with_lock runtime_services_reconcile 1
+}
+
 state_init_dirs() {
   mkdir -p "$SBM_ETC" "$SBM_GENERATED_DIR" "$SBM_SECRETS/nodes" "$SBM_SECRETS/users" "$SBM_CERTS" "$SBM_VAR" "$SBM_BACKUPS" "$SBM_EXPORTS" "$SBM_CACHE" "$SBM_RUN"
   chmod 0750 "$SBM_ETC" "$SBM_GENERATED_DIR" "$SBM_CERTS" 2>/dev/null || true
