@@ -27,7 +27,7 @@ Description=Periodically refresh sb-manager Quick Tunnel hostname
 
 [Timer]
 OnBootSec=1min
-OnUnitActiveSec=5min
+OnCalendar=*:0/5
 RandomizedDelaySec=30s
 Persistent=true
 
