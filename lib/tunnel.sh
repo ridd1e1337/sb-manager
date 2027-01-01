@@ -3,6 +3,7 @@
 # shellcheck shell=bash
 
 SBM_TUNNEL_TOKEN_FILE="${SBM_TUNNEL_TOKEN_FILE:-$SBM_SECRETS/cloudflared.token}"
+SBM_TUNNEL_PENDING="${SBM_TUNNEL_PENDING:-$SBM_VAR/tunnel-pending.json}"
 SBM_QUICK_REFRESH_SERVICE="${SBM_QUICK_REFRESH_SERVICE:-sb-quick-tunnel-refresh.service}"
 SBM_QUICK_REFRESH_TIMER="${SBM_QUICK_REFRESH_TIMER:-sb-quick-tunnel-refresh.timer}"
 SBM_QUICK_REFRESH_PERIODIC="${SBM_QUICK_REFRESH_PERIODIC:-$SBM_PERIODIC_DIR/15min/sb-quick-tunnel-refresh}"
@@ -231,23 +232,26 @@ tunnel_start_enabled() {
   service_wait_active "$SBM_TUNNEL_SERVICE" 30 2 || { service_failure_report "$SBM_TUNNEL_SERVICE"; return 1; }
 }
 
+tunnel_token_write() {
+  local tmp
+  tmp=$(mktemp "$SBM_SECRETS/.cloudflared-token.XXXXXX") || return 1
+  if ! { printf '%s\n' "$1" >"$tmp" && chmod 0640 "$tmp" && set_group_if_exists "$SBM_SERVICE_USER" "$tmp" && mv "$tmp" "$SBM_TUNNEL_TOKEN_FILE"; }; then
+    rm -f "$tmp"; return 1
+  fi
+}
+
 _tunnel_setup_fixed() {
-  local id=$1 domain=$2 token=${3:-} address=${4:-} node port tmp
+  local id=$1 domain=$2 token=${3:-} address=${4:-} node port
   cloudflared_require
   node=$(require_vmess_node "$id") || return 1; port=$(jq -r '.port' <<<"$node")
   validate_domain "$domain" || die "无效 Tunnel 域名：$domain"
   [[ -n "$token" ]] || prompt_secret token 'Cloudflare Tunnel Token'
   [[ -n "$token" ]] || die 'Tunnel Token 不能为空。'
   [[ -n "$address" ]] || address=$domain
-  tunnel_auto_cleanup
-  tmp=$(mktemp "$SBM_SECRETS/.cloudflared-token.XXXXXX")
-  printf '%s\n' "$token" >"$tmp"
-  chmod 0640 "$tmp"
-  set_group_if_exists "$SBM_SERVICE_USER" "$tmp"
-  mv "$tmp" "$SBM_TUNNEL_TOKEN_FILE"
+  tunnel_token_write "$token" || return 1
   quick_refresh_disable
-  _tunnel_update_state fixed "$id" "$domain" "$address"
-  write_tunnel_unit fixed "$id"
+  _tunnel_update_state fixed "$id" "$domain" "$address" || return 1
+  write_tunnel_unit fixed "$id" || return 1
   if [[ "$SBM_SKIP_INIT" != 1 ]]; then tunnel_start_enabled || die 'cloudflared 未能启动。'; fi
   log_ok '固定 Tunnel 服务已启动。'
   printf '\n请在 Cloudflare Tunnel 控制台配置 Published application：\n'
@@ -255,17 +259,47 @@ _tunnel_setup_fixed() {
   printf '  Service URL : %s\n' "$(tunnel_origin_url "$port")"
   if tunnel_origin_h2 "$port"; then printf '  并在该应用的 TLS 设置里打开 No TLS Verify 和 HTTP2 connection。\n'; fi
 }
-tunnel_setup_fixed() { with_state_transaction tunnel-fixed _tunnel_setup_fixed "$@"; }
+tunnel_setup_fixed() { tunnel_replace tunnel-fixed _tunnel_setup_fixed "$@"; }
 
 # The tunnel and the CNAME that "tunnel auto" made are recorded in
 # .tunnel.auto and removed again when the tunnel is replaced or stopped.
+tunnel_auto_saved() {
+  jq -c '(.tunnel.domain // "") as $domain | .tunnel.auto // empty | . + {domain:$domain}' "$SBM_STATE" 2>/dev/null || true
+}
+
+# tunnel_replace REASON FUNCTION …: what Cloudflare still has of the old tunnel
+# goes only after the change is complete. When it fails, what it had already
+# made there is taken back, so the old tunnel works as before.
+tunnel_replace() {
+  local old rc=0
+  tunnel_auto_abandon
+  old=$(tunnel_auto_saved)
+  with_state_transaction "$@" || rc=$?
+  if (( rc == 0 )); then rm -f "$SBM_TUNNEL_PENDING"; tunnel_auto_cleanup "$old"
+  else tunnel_auto_abandon; fi
+  return "$rc"
+}
+
+# Takes back a tunnel whose setup did not finish, also one cut off by a crash.
+tunnel_auto_abandon() {
+  local pending account zone tunnel_id domain record target
+  [[ -s "$SBM_TUNNEL_PENDING" ]] || return 0
+  pending=$(cat "$SBM_TUNNEL_PENDING"); rm -f "$SBM_TUNNEL_PENDING"
+  IFS=$'\t' read -r account zone tunnel_id domain record target < <(jq -r '[.account,.zone,.tunnel_id,.domain,(.record // "-"),(.target // "-")]|@tsv' <<<"$pending") || return 0
+  [[ "$tunnel_id" != "$(jq -r '.tunnel.auto.tunnel_id // ""' "$SBM_STATE")" ]] || return 0
+  ( cert_load_cloudflare_env || exit 1
+    rc=0
+    if [[ "$record" != - ]]; then _tunnel_auto_cname PUT "zones/$zone/dns_records/$record" "$domain" "$target" || rc=1; fi
+    _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" && (( rc == 0 )) ) ||
+    log_warn "没能完全撤销 Cloudflare 上的新隧道 $tunnel_id；请在控制台检查它和 $domain 的 DNS 记录。"
+}
+
 # Failures only warn: the local change must not depend on Cloudflare.
 tunnel_auto_cleanup() {
-  local auto account zone tunnel_id domain
-  auto=$(jq -c '.tunnel.auto // empty' "$SBM_STATE" 2>/dev/null || true)
+  local auto=$1 account zone tunnel_id domain
   [[ -n "$auto" ]] || return 0
-  IFS=$'\t' read -r account zone tunnel_id < <(jq -r '[.account,.zone,.tunnel_id]|@tsv' <<<"$auto")
-  domain=$(jq -r '.tunnel.domain // ""' "$SBM_STATE")
+  IFS=$'\t' read -r account zone tunnel_id domain < <(jq -r '[.account,.zone,.tunnel_id,.domain]|@tsv' <<<"$auto")
+  [[ "$tunnel_id" != "$(jq -r '.tunnel.auto.tunnel_id // ""' "$SBM_STATE")" ]] || return 0
   [[ "$account" =~ ^[a-fA-F0-9]{32}$ && "$zone" =~ ^[a-fA-F0-9]{32}$ && "$tunnel_id" =~ ^[a-fA-F0-9-]{36}$ ]] || return 0
   [[ -s "$SBM_CF_DNS_ENV" ]] || { log_warn "没有 Cloudflare API Token，隧道 $tunnel_id 和它的 DNS 记录请在 Cloudflare 控制台删除。"; return 0; }
   ( cert_load_cloudflare_env && _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" ) ||
@@ -290,7 +324,7 @@ _tunnel_auto_remote_delete() {
 # One command instead of the Zero Trust console: create the tunnel, route the
 # hostname to this node and add the proxied CNAME with the saved API token.
 _tunnel_setup_auto() {
-  local id=$1 domain=$2 address=${3:-} node port zone account response tunnel_id token records payload candidate
+  local id=$1 domain=$2 address=${3:-} node port zone account response tunnel_id token records record payload candidate
   # One-step setup: fetch cloudflared when this machine has none yet.
   [[ -x "$SBM_CLOUDFLARED_BIN" ]] || { log_info '正在安装 cloudflared…'; _cloudflared_install || die 'cloudflared 安装失败。'; }
   cloudflared_require
@@ -308,33 +342,29 @@ _tunnel_setup_auto() {
   jq -e --arg old "$(jq -r '.tunnel.auto.tunnel_id // "-"' "$SBM_STATE").cfargotunnel.com" \
     'all(.[]; .type=="CNAME" and .content==$old and ((.comment // "")|startswith("sb-manager:")))' <<<"$records" >/dev/null ||
     die "$domain 已有 DNS 记录；请换一个子域名，或先在 Cloudflare 删除原记录。"
-  tunnel_auto_cleanup
+  # Kept until the new tunnel is complete; the record then just points elsewhere.
+  record=$(jq -r '.[0].id // ""' <<<"$records")
   payload=$(jq -cn --arg name "sb-manager-$(hostname 2>/dev/null || echo host)-$id-$(random_hex 4)" '{name:$name,config_src:"cloudflare"}')
   response=$(cloudflare_dns_api POST "accounts/$account/cfd_tunnel" "$payload" 2>/dev/null) ||
     die '创建隧道失败。API Token 需要再加一项权限：账户 → Cloudflare Tunnel → 编辑。'
   tunnel_id=$(jq -r '.result.id // ""' <<<"$response"); token=$(jq -r '.result.token // ""' <<<"$response")
   [[ "$tunnel_id" =~ ^[a-fA-F0-9-]{36}$ ]] || die 'Cloudflare 没有返回隧道 ID。'
-  _tunnel_auto_finish "$account" "$zone" "$tunnel_id" "$domain" "$port" "$token" || {
-    _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" || true
-    die '隧道配置未完成，已撤销本次在 Cloudflare 上的改动。'
-  }
+  (umask 077; jq -cn --arg account "$account" --arg zone "$zone" --arg tunnel "$tunnel_id" --arg domain "$domain" --arg record "$record" \
+    --arg target "$(jq -r '.[0].content // ""' <<<"$records")" \
+    '{account:$account,zone:$zone,tunnel_id:$tunnel,domain:$domain} + (if $record=="" then {} else {record:$record,target:$target} end)' >"$SBM_TUNNEL_PENDING") || return 1
+  _tunnel_auto_finish "$account" "$zone" "$tunnel_id" "$domain" "$port" "$token" "$record" || die '隧道配置未完成，正在撤销。'
   quick_refresh_disable
-  _tunnel_update_state fixed "$id" "$domain" "$address" || { _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" || true; return 1; }
+  _tunnel_update_state fixed "$id" "$domain" "$address" || return 1
   candidate=$(state_candidate)
   jq --arg account "$account" --arg zone "$zone" --arg tunnel "$tunnel_id" \
     '.tunnel.auto={account:$account,zone:$zone,tunnel_id:$tunnel}' "$SBM_STATE" >"$candidate"
-  if ! apply_candidate_state "$candidate" tunnel-auto; then
-    rm -f "$candidate"; _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" || true; return 1
-  fi
+  if ! apply_candidate_state "$candidate" tunnel-auto; then rm -f "$candidate"; return 1; fi
   rm -f "$candidate"
-  write_tunnel_unit fixed "$id"
-  if [[ "$SBM_SKIP_INIT" != 1 ]] && ! tunnel_start_enabled; then
-    _tunnel_auto_remote_delete "$account" "$zone" "$tunnel_id" "$domain" || true
-    die 'cloudflared 未能启动，已撤销本次在 Cloudflare 上的改动。'
-  fi
+  write_tunnel_unit fixed "$id" || return 1
+  if [[ "$SBM_SKIP_INIT" != 1 ]] && ! tunnel_start_enabled; then die 'cloudflared 未能启动，正在撤销。'; fi
   log_ok "隧道已就绪：$domain → 本机节点 $id（DNS 生效通常在一分钟内）。"
 }
-tunnel_setup_auto() { with_state_transaction tunnel-auto _tunnel_setup_auto "$@"; }
+tunnel_setup_auto() { tunnel_replace tunnel-auto _tunnel_setup_auto "$@"; }
 
 # From nothing to a working node in one step: a preset node plus its tunnel.
 # The presets belong to the core (tunnel_presets_json / tunnel_preset_args).
@@ -378,12 +408,28 @@ _tunnel_auto_route() {
 }
 
 # Where the tunnel reaches node ID now; empty when no tunnel points at it.
+# For a managed tunnel, whose routes name ports and not nodes: "route PORT".
 # An edit asks before and hands the answer to tunnel_follow_node afterwards.
 tunnel_node_origin() {
   local port
   port=$(jq -r --arg id "$1" 'select((.tunnel.mode // "none")=="fixed" or .tunnel.mode=="quick") | select(.tunnel.node_id==$id)
     | .nodes[] | select(.id==$id) | .port' "$SBM_STATE") || return 0
-  [[ -z "$port" ]] || tunnel_origin_url "$port"
+  if [[ -n "$port" ]]; then tunnel_origin_url "$port"; return 0; fi
+  port=$(jq -r --arg id "$1" 'select(.tunnel.mode=="managed") | (.nodes[] | select(.id==$id) | .port|tostring) as $port
+    | select(any(.tunnel.routes[]?; .service|endswith(":"+$port))) | $port' "$SBM_STATE") || return 0
+  [[ -z "$port" ]] || ! ( require_vmess_node "$1" ) >/dev/null 2>&1 || printf 'route %s\n' "$port"
+}
+
+_tunnel_routes_follow() {
+  local id=$1 old=$2 port candidate
+  port=$(jq -r --arg id "$id" '.nodes[]|select(.id==$id)|.port' "$SBM_STATE")
+  [[ "$port" != "$old" ]] || return 0
+  candidate=$(state_candidate) || return 1
+  jq --arg old ":$old" --arg port ":$port" '(.tunnel.routes[] | select(.service|endswith($old)) | .service) |= (.[:-($old|length)] + $port)' "$SBM_STATE" >"$candidate" || { rm -f "$candidate"; return 1; }
+  if ! tunnel_routes_validate "$candidate" || ! apply_candidate_state "$candidate" tunnel-route-follow; then rm -f "$candidate"; return 1; fi
+  rm -f "$candidate"
+  tunnel_reconcile 1 || return 1
+  log_ok "隧道路由已跟上：本机端口 $old → $port"
 }
 
 # tunnel_follow_node ID BEFORE: after an edit of the node its tunnel leads to
@@ -392,6 +438,7 @@ tunnel_node_origin() {
 tunnel_follow_node() {
   local id=$1 before=$2 now mode domain account zone tunnel_id old i
   [[ -n "$before" ]] || return 0
+  if [[ "$before" == 'route '* ]]; then _tunnel_routes_follow "$id" "${before#route }"; return $?; fi
   now=$(tunnel_node_origin "$id")
   [[ -n "$now" && "$now" != "$before" ]] || return 0
   IFS=$'\t' read -r mode domain account zone tunnel_id < <(jq -r '.tunnel | [.mode, (.domain // "-"), (.auto.account // "-"), (.auto.zone // "-"), (.auto.tunnel_id // "-")] | @tsv' "$SBM_STATE")
@@ -422,22 +469,26 @@ tunnel_follow_node() {
   log_ok "隧道已跟上：$domain → $now"
 }
 
+# _tunnel_auto_cname METHOD ENDPOINT DOMAIN TARGET
+_tunnel_auto_cname() {
+  local payload
+  payload=$(jq -cn --arg name "$3" --arg content "$4" \
+    '{type:"CNAME",name:$name,content:$content,ttl:1,proxied:true,comment:"sb-manager:tunnel"}') || return 1
+  cloudflare_dns_api "$1" "$2" "$payload" >/dev/null
+}
+
+# RECORD is the CNAME of the tunnel being replaced; without one it is created.
 _tunnel_auto_finish() {
-  local account=$1 zone=$2 tunnel_id=$3 domain=$4 port=$5 token=$6 response payload tmp
+  local account=$1 zone=$2 tunnel_id=$3 domain=$4 port=$5 token=$6 record=${7:-} response
   if [[ -z "$token" ]]; then
     response=$(cloudflare_dns_api GET "accounts/$account/cfd_tunnel/$tunnel_id/token") || return 1
     token=$(jq -r '.result // "" | strings' <<<"$response")
   fi
   [[ "$token" =~ ^[A-Za-z0-9_=+/-]{20,}$ ]] || { log_error 'Cloudflare 没有返回隧道令牌。'; return 1; }
   _tunnel_auto_route "$account" "$tunnel_id" "$domain" "$port" || return 1
-  payload=$(jq -cn --arg name "$domain" --arg content "$tunnel_id.cfargotunnel.com" \
-    '{type:"CNAME",name:$name,content:$content,ttl:1,proxied:true,comment:"sb-manager:tunnel"}') || return 1
-  cloudflare_dns_api POST "zones/$zone/dns_records" "$payload" >/dev/null || return 1
-  tmp=$(mktemp "$SBM_SECRETS/.cloudflared-token.XXXXXX") || return 1
-  printf '%s\n' "$token" >"$tmp"
-  chmod 0640 "$tmp"
-  set_group_if_exists "$SBM_SERVICE_USER" "$tmp"
-  mv "$tmp" "$SBM_TUNNEL_TOKEN_FILE"
+  if [[ -n "$record" ]]; then _tunnel_auto_cname PUT "zones/$zone/dns_records/$record" "$domain" "$tunnel_id.cfargotunnel.com" || return 1
+  else _tunnel_auto_cname POST "zones/$zone/dns_records" "$domain" "$tunnel_id.cfargotunnel.com" || return 1; fi
+  tunnel_token_write "$token"
 }
 
 _tunnel_setup_quick() {
@@ -446,9 +497,8 @@ _tunnel_setup_quick() {
   [[ -x "$SBM_CLOUDFLARED_BIN" ]] || { log_info '正在安装 cloudflared…'; _cloudflared_install || die 'cloudflared 安装失败。'; }
   cloudflared_require
   require_vmess_node "$id" >/dev/null || return 1
-  tunnel_auto_cleanup
-  _tunnel_update_state quick "$id" '' ''
-  write_tunnel_unit quick "$id"
+  _tunnel_update_state quick "$id" '' '' || return 1
+  write_tunnel_unit quick "$id" || return 1
   write_quick_refresh_schedule
   if [[ "$SBM_SKIP_INIT" != 1 ]]; then
     tunnel_start_enabled || die 'Quick Tunnel 未能启动。'
@@ -462,14 +512,14 @@ _tunnel_setup_quick() {
       sleep 1
     done
     if [[ -n "$domain" ]]; then
-      _tunnel_update_state quick "$id" "$domain" "$domain"
+      _tunnel_update_state quick "$id" "$domain" "$domain" || return 1
       log_ok "Quick Tunnel：$domain"
     else
       log_warn '尚未从日志中取得 trycloudflare.com 域名；运行 sb tunnel refresh。'
     fi
   fi
 }
-tunnel_setup_quick() { with_state_transaction tunnel-quick _tunnel_setup_quick "$@"; }
+tunnel_setup_quick() { tunnel_replace tunnel-quick _tunnel_setup_quick "$@"; }
 
 _tunnel_refresh_quick() {
   local mode id domain
@@ -477,7 +527,7 @@ _tunnel_refresh_quick() {
   id=$(jq -r '.tunnel.node_id' "$SBM_STATE")
   domain=$(tunnel_extract_domain || true)
   [[ -n "$domain" ]] || die 'cloudflared 日志中未找到 Quick Tunnel 域名。'
-  _tunnel_update_state quick "$id" "$domain" "$domain"
+  _tunnel_update_state quick "$id" "$domain" "$domain" || return 1
   log_ok "已刷新 Quick Tunnel 域名：$domain"
 }
 tunnel_refresh_quick() { with_state_transaction tunnel-refresh _tunnel_refresh_quick; }
@@ -507,7 +557,6 @@ _tunnel_stop() {
     "$SBM_OPENRC_DIR/$(service_native_name "$SBM_TUNNEL_SERVICE")" \
     "$SBM_QUICK_REFRESH_PERIODIC"
   service_reload_manager || true
-  tunnel_auto_cleanup
   candidate=$(state_candidate)
   jq '
     . as $root |
@@ -521,25 +570,34 @@ _tunnel_stop() {
   rm -f "$candidate"
   log_ok 'Cloudflare Tunnel 已停止；节点本身仍保留。'
 }
-tunnel_stop() { with_state_transaction tunnel-stop _tunnel_stop; }
+tunnel_stop() { tunnel_replace tunnel-stop _tunnel_stop; }
 
 _tunnel_set_token() {
-  local token=${1:-} tmp
+  local token=${1:-}
   [[ $(jq -r '.tunnel.mode' "$SBM_STATE") == fixed ]] || die '当前不是固定 Tunnel。'
   [[ -n "$token" ]] || prompt_secret token '新的 Cloudflare Tunnel Token'
   [[ -n "$token" ]] || die 'Token 不能为空。'
-  tmp=$(mktemp "$SBM_SECRETS/.cloudflared-token.XXXXXX")
-  printf '%s\n' "$token" >"$tmp"
-  chmod 0640 "$tmp"
-  set_group_if_exists "$SBM_SERVICE_USER" "$tmp"
-  mv "$tmp" "$SBM_TUNNEL_TOKEN_FILE"
-  service_try_restart "$SBM_TUNNEL_SERVICE"
+  tunnel_token_write "$token" || return 1
+  if [[ "$SBM_SKIP_INIT" != 1 ]] && service_exists "$SBM_TUNNEL_SERVICE"; then
+    tunnel_start_enabled || { log_error 'cloudflared 用新 Token 启动失败，已换回原来的。'; return 1; }
+  fi
   log_ok 'Tunnel Token 已更换。'
 }
 tunnel_set_token() { with_state_transaction tunnel-token _tunnel_set_token "$@"; }
 
+# The tunnel as it runs now: what it was started from, and which process it is.
+tunnel_running_mark() {
+  [[ "$SBM_SKIP_INIT" != 1 && $(jq -r '.tunnel.mode // "none"' "$SBM_STATE") != none ]] || return 0
+  service_active "$SBM_TUNNEL_SERVICE" || return 0
+  local instance
+  instance=$(service_instance "$SBM_TUNNEL_SERVICE") && [[ -n "$instance" ]] || return 0
+  printf '%s|%s\n' "$instance" "$(tunnel_inputs_sum)"
+}
+
+# MARK is the tunnel_running_mark from before the failed operation: a tunnel
+# that operation did not restart keeps its connections.
 tunnel_reconcile_after_rollback() {
-  local mode
+  local mark=${1:-} mode running=''
   [[ "$SBM_SKIP_INIT" == 1 ]] && return 0
   mode=$(jq -r '.tunnel.mode // "none"' "$SBM_STATE")
   if [[ "$mode" == none ]]; then
@@ -551,7 +609,8 @@ tunnel_reconcile_after_rollback() {
     rm -f "$SBM_SYSTEMD_DIR/$SBM_TUNNEL_SERVICE" "$SBM_OPENRC_DIR/$(service_native_name "$SBM_TUNNEL_SERVICE")"
     service_reload_manager || true
   else
-    tunnel_reconcile 1
+    [[ -z "$mark" || "${mark%%|*}" != "$(service_instance "$SBM_TUNNEL_SERVICE")" ]] || running=${mark##*|}
+    tunnel_reconcile 1 "$running"
   fi
 }
 

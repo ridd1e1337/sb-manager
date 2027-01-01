@@ -20,6 +20,17 @@ state_init_dirs() {
   chmod 0750 "$SBM_VAR" "$SBM_BACKUPS" "$SBM_EXPORTS" "$SBM_CACHE" 2>/dev/null || true
 }
 
+# Migration, validation and the credential check depend only on the state
+# content and the manager version: nothing to do when both match the last
+# successful init (one sha256 instead of ~0.5 s of jq on every command).
+state_ready() {
+  local ready="$SBM_RUN/.state-ready" key
+  [[ -s "$SBM_STATE" && -r "$ready" ]] || return 1
+  key="$SBM_VERSION $(sha256sum "$SBM_STATE" 2>/dev/null | awk '{print $1}')"
+  [[ "$(<"$ready")" == "$key" ]] || return 1
+  SBM_STATE_VALIDATED="${SBM_STATE_VALIDATED:- } ${key#* } "
+}
+
 _state_init() {
   local upgrade_protocols=${1:-1}
   state_init_dirs
@@ -30,15 +41,8 @@ _state_init() {
     chmod 0600 "$tmp"
     mv "$tmp" "$SBM_STATE"
   fi
-  # Migration, validation and the credential check depend only on the state
-  # content and the manager version: skip them when both match the last
-  # successful init (one sha256 instead of ~0.5 s of jq on every command).
   local __ready="$SBM_RUN/.state-ready" __key
-  __key="$SBM_VERSION $(sha256sum "$SBM_STATE" 2>/dev/null | awk '{print $1}')"
-  if [[ -r "$__ready" && "$(<"$__ready")" == "$__key" ]]; then
-    SBM_STATE_VALIDATED="${SBM_STATE_VALIDATED:- } ${__key#* } "
-    return 0
-  fi
+  ! state_ready || return 0
   state_migrate
   state_validate "$SBM_STATE" || return 1
   if [[ "$upgrade_protocols" == 1 && -x "$SBM_CORE_BIN" ]] && state_protocol_credentials_need_upgrade "$SBM_STATE"; then
@@ -52,7 +56,11 @@ _state_init() {
   (umask 077; printf '%s\n' "$__key" >"$__ready.$$" && mv -f "$__ready.$$" "$__ready") 2>/dev/null || rm -f "$__ready.$$" 2>/dev/null || true
 }
 
-state_init() { with_lock _state_init "$@"; }
+# Commands that only read must not wait for a running operation.
+state_init() {
+  ! state_ready || return 0
+  with_lock _state_init "$@"
+}
 
 state_protocol_credentials_need_upgrade() {
   jq -e 'any(.nodes[]?; (.protocol|IN("snell","shadowtls")) and (.credential_revision // 0)==0)' "$1" >/dev/null
@@ -325,7 +333,8 @@ snapshot_restore() {
     log_error '快照对应的 Caddy 程序版本与当前不同，请先使用 sb caddy rollback 对齐版本。'; return 1
   fi
   if [[ "$SBM_SKIP_INIT" != "1" ]] && declare -F nginx_stream_reconcile >/dev/null 2>&1 && service_exists "$SBM_NGINX_STREAM_SERVICE"; then
-    service_stop "$SBM_NGINX_STREAM_SERVICE"
+    # Stops the shared port only when it moves or goes away.
+    if [[ -f "$snapshot/state.json" ]]; then nginx_stream_prepare_transition "$snapshot/state.json" || true; fi
   fi
   [[ ! -f "$snapshot/state.json" ]] || cp -a "$snapshot/state.json" "$SBM_STATE" || return 1
   if [[ -f "$snapshot/config.json" ]]; then cp -a "$snapshot/config.json" "$SBM_CONFIG" || return 1
@@ -357,9 +366,10 @@ snapshot_restore() {
 }
 
 _state_transaction_run() {
-  local reason=$1 fn=$2 backup rc=0
+  local reason=$1 fn=$2 backup rc=0 tunnel=''
   shift 2
   backup=$(snapshot_create "pre-$reason") || return 1
+  if declare -F tunnel_running_mark >/dev/null 2>&1; then tunnel=$(tunnel_running_mark || true); fi
   if (
     export SBM_OPERATION_SNAPSHOT="$backup"
     "$fn" "$@" || exit "$?"
@@ -380,7 +390,7 @@ _state_transaction_run() {
   fi
   snapshot_restore "$backup" || restored=0
   if declare -F tunnel_reconcile_after_rollback >/dev/null 2>&1; then
-    tunnel_reconcile_after_rollback || restored=0
+    tunnel_reconcile_after_rollback "$tunnel" || restored=0
   fi
   if (( restored )); then rm -rf -- "$backup"
   else

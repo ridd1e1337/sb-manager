@@ -326,7 +326,7 @@ _core_set_channel() {
 
 core_set_channel() { with_state_transaction core-channel _core_set_channel "$@"; }
 
-core_auto_update() {
+_core_auto_update() {
   local policy channel current latest cmj cmi lmj lmi
   policy=$(jq -r '.settings.core_update_policy // "notify"' "$SBM_STATE")
   channel=$(jq -r '.settings.core_channel // "stable"' "$SBM_STATE")
@@ -340,16 +340,20 @@ core_auto_update() {
     notify) log_warn "发现 sing-box 更新：$current → $latest。运行 sb core update。" ;;
     patch)
       IFS=. read -r cmj cmi _ <<<"$current"; IFS=. read -r lmj lmi _ <<<"$latest"
-      if [[ "$cmj.$cmi" == "$lmj.$lmi" ]]; then _core_update "$latest"; else log_warn "发现跨 minor 更新 $latest；patch 策略不自动安装。"; fi
+      if [[ "$cmj.$cmi" == "$lmj.$lmi" ]]; then core_update "$latest"; else log_warn "发现跨 minor 更新 $latest；patch 策略不自动安装。"; fi
       ;;
     stable)
       if [[ $(core_version_series "$current" 2>/dev/null || true) == "$(core_version_series "$latest" 2>/dev/null || true)" ]]; then
-        _core_update "$latest"
+        core_update "$latest"
       else
         log_warn "发现跨 minor 版本 $latest；为避免配置迁移风险，仅通知并保留当前 $current。请手动运行 sb core update $latest。"
       fi
       ;;
   esac
+}
+
+core_auto_update() {
+  _core_auto_update || log_warn 'sing-box 自动更新检查未完成。'
   cloudflared_auto_update || log_warn 'cloudflared 自动更新检查未完成。'
 }
 

@@ -7,6 +7,8 @@
 # shellcheck source=/dev/null
 source "${BASH_SOURCE[0]%.sh}_engine.sh"
 
+SBM_LOCK_WAIT="${SBM_LOCK_WAIT:-300}"
+
 if [[ -t 1 && "${NO_COLOR:-}" == "" ]]; then
   C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'; C_BLUE=$'\033[34m'; C_CYAN=$'\033[36m'
 else
@@ -44,14 +46,44 @@ ensure_runtime_dirs() {
   mkdir -p "$SBM_RUN" "$SBM_CACHE" "$SBM_BACKUPS" "$SBM_EXPORTS"
 }
 
+# One operation at a time. Whoever waits gives up after SBM_LOCK_WAIT seconds:
+# a certificate renewal can hold the lock for a long time.
+lock_acquire() {
+  local seconds=$1 until told=0
+  flock -n 9 && return 0
+  until=$((SECONDS + seconds))
+  while (( SECONDS < until )); do
+    if (( ! told && SECONDS + seconds > until + 3 )); then log_info '另一个操作正在进行，等它完成…'; told=1; fi
+    sleep 0.5
+    flock -n 9 && return 0
+  done
+  return 1
+}
+
+# For reading: waits a moment for a running operation, then reads without the lock.
+with_read_lock() {
+  local fn=$1 rc=0; shift
+  ensure_runtime_dirs
+  exec 9>>"$SBM_LOCK"
+  lock_acquire 2 || { exec 9>&-; "$fn" "$@"; return $?; }
+  "$fn" "$@" || rc=$?
+  flock -u 9 || true
+  exec 9>&-
+  return "$rc"
+}
+
 with_lock() {
   local fn=$1; shift
   ensure_runtime_dirs
   exec 9>"$SBM_LOCK"
-  flock -x 9
+  if ! lock_acquire "$SBM_LOCK_WAIT"; then
+    exec 9>&-
+    log_error "另一个操作（例如证书续签）超过 $SBM_LOCK_WAIT 秒还没有完成，本次没有执行，请稍后重试。"
+    return 75
+  fi
   # Operations that died mid-way can leave scratch files; with the lock held
   # nothing is writing them, and the age guard spares unlocked readers.
-  find "$SBM_RUN" -maxdepth 1 -mmin +10 \( -name 'state.candidate.*' -o -name 'user-limits-before.*' -o -name 'xray-test.*' -o -name '*.tmp.*' \) \
+  find "$SBM_RUN" -maxdepth 1 -mmin +10 \( -name 'state.candidate.*' -o -name 'user-limits-before.*' -o -name 'xray-test.*' -o -name 'cert-before.*' -o -name '*.tmp.*' \) \
     -exec rm -rf {} + 2>/dev/null || true
   find "$SBM_ETC" "$SBM_SECRETS" -maxdepth 1 -mmin +10 -name '.*.??????' -type f -exec rm -f {} + 2>/dev/null || true
   local rc=0
@@ -301,6 +333,8 @@ prompt_secret() {
 host_probe_init() {
   [[ -z "${SBM_PROBE_DONE:-}" ]] || return 0
   local f2b_file='' f2b_pid=''
+  # Otherwise looked up again for every service that is asked about.
+  if declare -F init_system_detect >/dev/null 2>&1; then : "${SBM_INIT_SYSTEM_RESOLVED:=$(init_system_detect 2>/dev/null || true)}"; fi
   # fail2ban-client runs in the background while ufw is queried.
   if command_exists fail2ban-client && f2b_file=$(mktemp "$SBM_RUN/.probe.XXXXXX" 2>/dev/null); then
     { fail2ban-client status sshd >"$f2b_file" 2>/dev/null || printf '__inactive__' >"$f2b_file"; } & f2b_pid=$!

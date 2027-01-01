@@ -186,6 +186,7 @@ _maintenance_run() {
 maintenance_run() (
   require_root
   ensure_runtime_dirs
+  if declare -F firewall_undo_overdue >/dev/null 2>&1; then firewall_undo_overdue || true; fi
   # Match update/setup -> manager lock order. Do not prune an installer or
   # an in-flight state transaction, even when a download is unusually slow.
   exec 7>"$SBM_RUN/manager-update.lock"

@@ -170,7 +170,8 @@ service_start() {
   native=$(service_native_name "$unit")
   case "$(init_system)" in
     systemd) systemctl start "$unit" ;;
-    openrc) rc-service "$native" start ;;
+    # A daemon that keeps our lock files open would keep the locks.
+    openrc) rc-service "$native" start 7>&- 8>&- 9>&- ;;
   esac
 }
 
@@ -192,7 +193,7 @@ service_restart() {
   case "$(init_system)" in
     systemd) systemctl restart "$unit" ;;
     openrc)
-      if service_active "$unit"; then rc-service "$native" restart; else rc-service "$native" start; fi
+      if service_active "$unit"; then rc-service "$native" restart 7>&- 8>&- 9>&-; else rc-service "$native" start 7>&- 8>&- 9>&-; fi
       ;;
   esac
 }
@@ -217,6 +218,18 @@ service_inputs_sum() {
     [[ -z "$binary" ]] || stat -c '%i %s %Y' "$binary" 2>/dev/null || true
     for path in "$@"; do printf '\0%s\0' "$path"; cat -- "$path" 2>/dev/null || true; done
   } | sha256sum | awk '{print $1}'
+}
+
+# Names the running instance of a service: another one after every restart.
+service_instance() {
+  local unit=$1 file
+  case "$(init_system)" in
+    systemd) systemctl show "$unit" -p MainPID -p ActiveEnterTimestampMonotonic 2>/dev/null | sort | paste -sd' ' - ;;
+    openrc)
+      for file in "/run/supervise-$(service_native_name "$unit").pid" "/run/$(service_native_name "$unit").pid"; do
+        [[ ! -s "$file" ]] || { printf '%s %s\n' "$(<"$file")" "$(stat -c %Y "$file" 2>/dev/null)"; return 0; }
+      done ;;
+  esac
 }
 
 service_reset_failed() {

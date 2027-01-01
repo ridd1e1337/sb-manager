@@ -121,6 +121,9 @@ node_add() {
   with_state_transaction node-add _node_add "$@"
 }
 
+# Asked before the transaction: a mistyped ID needs no rollback.
+node_require() { state_node_exists "$1" || { log_error "节点不存在：$1"; return 1; }; }
+
 _node_set_enabled() {
   local id=$1 value=$2 candidate
   state_node_exists "$id" || die "节点不存在：$id"
@@ -134,15 +137,15 @@ _node_set_enabled() {
   rm -f "$candidate"
 }
 
-node_enable() { with_state_transaction node-enable _node_set_enabled "$1" true; }
+node_enable() { node_require "$1" && with_state_transaction node-enable _node_set_enabled "$1" true; }
 
-node_disable() { with_state_transaction node-disable _node_set_enabled "$1" false; }
+node_disable() { node_require "$1" && with_state_transaction node-disable _node_set_enabled "$1" false; }
 
 _node_delete() {
   local id=$1 candidate
   state_node_exists "$id" || die "节点不存在：$id"
   local had_tunnel=0
-  if [[ $(jq -r '.tunnel.node_id // ""' "$SBM_STATE") == "$id" ]]; then had_tunnel=1; tunnel_auto_cleanup; fi
+  [[ $(jq -r '.tunnel.node_id // ""' "$SBM_STATE") != "$id" ]] || had_tunnel=1
   candidate=$(state_candidate)
   jq --arg id "$id" '.nodes |= map(select(.id!=$id))
     | .nginx_stream.routes |= map(select(.node_id!=$id))
@@ -157,9 +160,13 @@ _node_delete() {
   log_ok "已删除节点：$id"
 }
 
-node_delete() { with_state_transaction node-delete _node_delete "$1"; }
+node_delete() {
+  node_require "$1" || return 1
+  if [[ $(jq -r '.tunnel.node_id // ""' "$SBM_STATE") == "$1" ]]; then tunnel_replace node-delete _node_delete "$1"
+  else with_state_transaction node-delete _node_delete "$1"; fi
+}
 
-node_rotate() { with_state_transaction node-rotate _node_rotate "$@"; }
+node_rotate() { node_require "$1" && with_state_transaction node-rotate _node_rotate "$@"; }
 
 # public_port is the port written into share links and subscriptions when
 # clients reach the node through a redirect on this host (for example

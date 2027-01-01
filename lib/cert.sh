@@ -16,6 +16,7 @@ SBM_ACME_SHA256="${SBM_ACME_SHA256:-9af3ad3d775a5782246df4cdd4b4e7b9b3179deb63c5
 SBM_ACME_ISSUE_TIMEOUT="${SBM_ACME_ISSUE_TIMEOUT:-600}"
 SBM_ACME_INSTALL_TIMEOUT="${SBM_ACME_INSTALL_TIMEOUT:-120}"
 SBM_ACME_CRON_TIMEOUT="${SBM_ACME_CRON_TIMEOUT:-900}"
+SBM_CERT_FAILED="${SBM_CERT_FAILED:-$SBM_RUN/cert-failed}"
 
 acme_migrate_legacy_home() {
   local legacy=$SBM_ACME_LEGACY_HOME dir base tmp
@@ -335,34 +336,75 @@ cert_fingerprint() {
   sha256sum "$file" 2>/dev/null | awk '{print $1}'
 }
 
+# acme.sh has a newer usable certificate for DOMAIN than the one in use: an
+# earlier deployment was undone. acme.sh itself would wait for the next renewal.
+cert_store_newer() {
+  local domain=$1 store="$SBM_ACME_CERT_HOME/$1_ecc" end now
+  [[ -s "$store/fullchain.cer" && -s "$store/$domain.key" ]] || return 1
+  openssl x509 -in "$store/fullchain.cer" -noout -checkend 0 >/dev/null 2>&1 || return 1
+  [[ -s "$SBM_CERTS/$domain/fullchain.pem" ]] || return 0
+  end=$(x509_days_remaining "$store/fullchain.cer" 2>/dev/null) && now=$(x509_days_remaining "$SBM_CERTS/$domain/fullchain.pem" 2>/dev/null || echo -1) || return 1
+  (( end > now ))
+}
+
+# Puts PAIR (fullchain, key) in place of the certificate DOMAIN uses.
+cert_put_pair() {
+  local dir="$SBM_CERTS/$1"
+  mkdir -p "$dir" && must_install -m 0640 "$3" "$dir/.key.new" && must_install -m 0644 "$2" "$dir/.fullchain.new" \
+    && must_mv -f "$dir/.key.new" "$dir/key.pem" && must_mv -f "$dir/.fullchain.new" "$dir/fullchain.pem"
+}
+
+# Every certificate stands for itself: one that cannot be renewed or deployed
+# keeps its old files and is listed in $SBM_CERT_FAILED, the others stay renewed.
 _cert_renew() {
-  local quiet=${1:-0} d
-  local -A before=()
+  local quiet=${1:-0} d before timeout=$SBM_ACME_CRON_TIMEOUT rc=0
+  rm -f "$SBM_CERT_FAILED"
   [[ -x "$SBM_ACME_BIN" ]] || { [[ "$quiet" == 1 ]] || log_warn "acme.sh 尚未安装。"; return 0; }
-  cert_load_dns_env
-  while IFS= read -r d; do before[$d]=$(cert_fingerprint "$d"); done < <(jq -r '.certificates[].domain' "$SBM_STATE")
-  if [[ "$quiet" == 1 ]]; then
-    acme_run_timed 'ACME 定时续签' "$SBM_ACME_CRON_TIMEOUT" '0' \
-      --home "$SBM_ACME_HOME" --config-home "$SBM_ACME_CONFIG" --cert-home "$SBM_ACME_CERT_HOME" \
-      --cron >/dev/null || return $?
-  else
-    acme_run_timed 'ACME 定时续签' "$SBM_ACME_CRON_TIMEOUT" '0' \
-      --home "$SBM_ACME_HOME" --config-home "$SBM_ACME_CONFIG" --cert-home "$SBM_ACME_CERT_HOME" \
-      --cron || return $?
+  before=$(mktemp -d "$SBM_RUN/cert-before.XXXXXX") || return 1
+  cert_load_dns_env || { rm -rf -- "$before"; return 1; }
+  while IFS= read -r d; do [[ ! -d "$SBM_CERTS/$d" ]] || cp -a "$SBM_CERTS/$d" "$before/$d" || rc=1; done < <(jq -r '.certificates[].domain' "$SBM_STATE")
+  (( rc == 0 )) || { rm -rf -- "$before"; return 1; }
+  # Every NameSilo name waits up to 15 minutes for its record to be published.
+  if [[ $(cert_current_provider) == dns_namesilo ]]; then
+    d=$(( $(jq '.certificates|length' "$SBM_STATE") * 1200 + 300 )); (( timeout >= d )) || timeout=$d
   fi
+  if [[ "$quiet" == 1 ]]; then
+    acme_run_timed 'ACME 定时续签' "$timeout" '0' \
+      --home "$SBM_ACME_HOME" --config-home "$SBM_ACME_CONFIG" --cert-home "$SBM_ACME_CERT_HOME" \
+      --cron >/dev/null || rc=$?
+  else
+    acme_run_timed 'ACME 定时续签' "$timeout" '0' \
+      --home "$SBM_ACME_HOME" --config-home "$SBM_ACME_CONFIG" --cert-home "$SBM_ACME_CERT_HOME" \
+      --cron || rc=$?
+  fi
+  (( rc == 0 )) || printf 'acme\n' >"$SBM_CERT_FAILED"
   # Restarting the core drops every client connection, so only a certificate
-  # that acme.sh actually replaced is redeployed; an unchanged one is left alone.
+  # that was actually replaced is redeployed; an unchanged one is left alone.
   while IFS= read -r d; do
-    [[ "$(cert_fingerprint "$d")" != "${before[$d]-}" ]] || continue
-    cert_hook "$d" || return 1
+    if cert_store_newer "$d"; then
+      cert_put_pair "$d" "$SBM_ACME_CERT_HOME/${d}_ecc/fullchain.cer" "$SBM_ACME_CERT_HOME/${d}_ecc/$d.key" || true
+    fi
+    [[ "$(cert_fingerprint "$d")" != "$(sha256sum "$before/$d/fullchain.pem" 2>/dev/null | awk '{print $1}')" ]] || continue
+    cert_hook "$d" && { log_ok "证书已更新：$d"; continue; }
+    printf '%s\n' "$d" >>"$SBM_CERT_FAILED"
+    if [[ -s "$before/$d/fullchain.pem" ]]; then
+      log_error "$d 的新证书没能启用，继续使用原来的。"
+      cert_put_pair "$d" "$before/$d/fullchain.pem" "$before/$d/key.pem" && cert_hook "$d" || log_error "$d 的原证书也没能恢复。"
+    fi
   done < <(jq -r '.certificates[].domain' "$SBM_STATE")
+  rm -rf -- "$before"
 }
 
 cert_renew() {
-  local rc=0
+  local rc=0 names=''
   with_state_transaction cert-renew _cert_renew "$@" || rc=$?
+  if (( rc == 0 )) && [[ -s "$SBM_CERT_FAILED" ]]; then
+    rc=1; names=$(grep -vx acme "$SBM_CERT_FAILED" | paste -sd' ' - || true)
+    log_error "有证书没有续签成功${names:+：$names}；其余证书不受影响。"
+  fi
+  rm -f "$SBM_CERT_FAILED"
   if (( rc != 0 )) && declare -F notification_send >/dev/null 2>&1; then
-    notification_send certificate_renewal_failed "sb-manager 证书续期失败：$(hostname 2>/dev/null || printf unknown)，请运行 sb cert renew 和 sb logs 检查。" || true
+    notification_send certificate_renewal_failed "sb-manager 证书续期失败：$(hostname 2>/dev/null || printf unknown)${names:+（$names）}，请运行 sb cert renew 和 sb logs 检查。" || true
   fi
   return "$rc"
 }

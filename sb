@@ -399,7 +399,9 @@ main() {
 
   require_root
   require_command jq; require_command openssl; require_command flock
-  if [[ ${SBM_SKIP_STATE_INIT:-0} != 1 || "$cmd" != cert || ${2:-} != hook ]]; then
+  if [[ "$cmd" == firewall && ( ${2:-} == undo || ${2:-} == confirm ) ]]; then
+    : # must work at once, whatever else is running
+  elif [[ ${SBM_SKIP_STATE_INIT:-0} != 1 || "$cmd" != cert || ${2:-} != hook ]]; then
     state_init
   fi
 

@@ -10,12 +10,10 @@ status_service_state() {
 }
 
 status_certificates_json() {
-  local cert domain path days valid
+  local domain path days valid
   {
-    while IFS= read -r cert; do
-      [[ -n "$cert" ]] || continue
-      domain=$(jq -r '.domain' <<<"$cert")
-      path=$(jq -r '.certificate_path // empty' <<<"$cert")
+    while IFS=$'\t' read -r domain path; do
+      [[ -n "$domain" ]] || continue
       [[ -s "$path" ]] || path="$SBM_CERTS/$domain/fullchain.pem"
       days=null; valid=false
       if [[ -s "$path" ]] && days=$(x509_days_remaining "$path" 2>/dev/null); then
@@ -25,7 +23,7 @@ status_certificates_json() {
       fi
       jq -cn --arg domain "$domain" --arg path "$path" --argjson days "$days" --argjson valid "$valid" \
         '{domain:$domain,path:$path,valid:$valid,days_remaining:$days}'
-    done < <(jq -c '.certificates[]?' "$SBM_STATE")
+    done < <(jq -r '.certificates[]? | [.domain, (.certificate_path // "")] | @tsv' "$SBM_STATE")
   } | jq -s .
 }
 
@@ -58,16 +56,15 @@ status_nodes_json() {
 }
 
 status_collect_json_unlocked() {
-  local sb_ver cf_ver openlist_ver nodes certs issues enabled_count service_state openlist_state tunnel_mode nginx_enabled nginx_state tunnel_state
+  local sb_ver cf_ver openlist_ver nodes certs issues service_state openlist_state tunnel_mode nginx_enabled nginx_state tunnel_state
   local ufw_state fail2ban_state traffic_count traffic_state pending=''
   host_probe_init
   traffic_usage_init_unlocked
   nodes=$(status_nodes_json)
   certs=$(status_certificates_json)
-  issues=$(health_collect_json)
+  issues=$(health_collect_json "$(jq -r 'map(select(.listening==true).id)|join(" ")' <<<"$nodes")")
   sb_ver=$(core_current_version || true); cf_ver=$(cloudflared_current_version || true)
   openlist_ver=$(openlist_current_version || true)
-  enabled_count=$(state_enabled_count)
   if [[ "$SBM_SKIP_INIT" == 1 ]]; then service_state=test
   elif ! state_runtime_required; then service_state=standby
   else service_state=$(status_service_state "$SBM_SERVICE"); fi
@@ -81,32 +78,34 @@ status_collect_json_unlocked() {
   else traffic_state=degraded; fi
   ufw_state=$(host_ufw_state); fail2ban_state=$(host_f2b_state)
   if [[ -s "$SBM_VAR/updates/sing-box.json" ]]; then pending=$(jq -r '.latest // ""' "$SBM_VAR/updates/sing-box.json" 2>/dev/null || true); fi
+  # The file stays after the update it announced.
+  if [[ -z "$sb_ver" ]] || version_ge "$sb_ver" "$pending"; then pending=''; fi
   jq -n --arg now "$(now_iso)" --arg version "$SBM_VERSION" --arg init "$(init_system_label)" \
     --arg sb_ver "$sb_ver" --arg service_state "$service_state" --arg cf_ver "$cf_ver" \
     --arg openlist_ver "$openlist_ver" --arg openlist_state "$openlist_state" \
-    --argjson cf_nodes "$(jq "$SBM_GUEST_JQ_OK"'[.nodes[]? | select(.enabled==true and (.substore_sync // "")!="off" and guest_cf and guest_ok)] | length' "$SBM_STATE")" \
-    --arg cf_preferred "$(jq -r '.cf_panel // ""' "$SBM_STATE")" --arg tunnel_mode "$tunnel_mode" --arg tunnel_state "$tunnel_state" --arg nginx_state "$nginx_state" \
+    --slurpfile states "$SBM_STATE" --arg tunnel_mode "$tunnel_mode" --arg tunnel_state "$tunnel_state" --arg nginx_state "$nginx_state" \
     --arg mux_backend "$(mux_backend)" \
-    --argjson nginx_port "$(jq -r '.nginx_stream.port // 443' "$SBM_STATE")" --arg traffic_state "$traffic_state" \
+    --arg traffic_state "$traffic_state" \
     --argjson traffic_count "$traffic_count" --arg ufw_state "$ufw_state" --arg fail2ban_state "$fail2ban_state" \
-    --arg pending "$pending" --argjson enabled_count "$enabled_count" --argjson nodes "$nodes" --argjson certs "$certs" \
-    --argjson issues "$issues" --argjson notify "$(notification_status_json)" --argjson health "$(jq -c '.health' "$SBM_STATE")" --argjson resources "$(health_resource_metrics_json)" \
-    --argjson substore "$(jq -c '.substore // {enabled:false}' "$SBM_STATE")" --argjson shaping "$(jq -c '.shaping // {enabled:false}' "$SBM_STATE")" \
-    --argjson groups "$(jq '(.traffic_groups // [])|length' "$SBM_STATE")" '
+    --arg pending "$pending" --argjson nodes "$nodes" --argjson certs "$certs" \
+    --argjson issues "$issues" --argjson notify "$(notification_status_json)" --argjson resources "$(health_resource_metrics_json)" "$SBM_GUEST_JQ_OK"'
+    $states[0] as $state | ($state.nginx_stream.port // 443) as $nginx_port | ($state.shaping // {enabled:false}) as $shaping |
     {manager:{version:$version,checked_at:$now,init_system:$init},
-     summary:{cf_preferred:$cf_preferred,cf_nodes:$cf_nodes,nodes:($nodes|length),enabled_nodes:$enabled_count,certificates:($certs|length),issues:($issues|length),
+     summary:{cf_preferred:($state.cf_panel // ""),
+       cf_nodes:([$state.nodes[]? | select(.enabled==true and (.substore_sync // "")!="off" and guest_cf and guest_ok)] | length),
+       nodes:($nodes|length),enabled_nodes:([$state.nodes[]? | select(.enabled==true)] | length),certificates:($certs|length),issues:($issues|length),
        errors:([$issues[]|select(.severity=="error")]|length),warnings:([$issues[]|select(.severity=="warning")]|length)},
      components:{
        sing_box:{version:(if $sb_ver=="" then null else $sb_ver end),state:$service_state,pending_version:(if $pending=="" then null else $pending end)},
        openlist:{version:(if $openlist_ver=="" then null else $openlist_ver end),state:$openlist_state},
        cloudflared:{version:(if $cf_ver=="" then null else $cf_ver end),mode:$tunnel_mode,state:$tunnel_state},
-       nginx_stream:{state:$nginx_state,port:$nginx_port,backend:$mux_backend},traffic:{state:$traffic_state,configured_nodes:$traffic_count,shared_groups:$groups,shaping:$shaping},substore:$substore,
-       ufw:{state:$ufw_state},fail2ban:{state:$fail2ban_state},notifications:$notify,health:($health + {resources_current:$resources})},
+       nginx_stream:{state:$nginx_state,port:$nginx_port,backend:$mux_backend},traffic:{state:$traffic_state,configured_nodes:$traffic_count,shared_groups:(($state.traffic_groups // [])|length),shaping:$shaping},substore:($state.substore // {enabled:false}),
+       ufw:{state:$ufw_state},fail2ban:{state:$fail2ban_state},notifications:$notify,health:($state.health + {resources_current:$resources})},
      nodes:$nodes,certificates:$certs,issues:$issues}
   '
 }
 
-status_json() { with_lock status_collect_json_unlocked; }
+status_json() { with_read_lock status_collect_json_unlocked; }
 
 status_exit_code() {
   local data=$1

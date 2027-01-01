@@ -268,12 +268,13 @@ firewall_docker_ports() {
       } }' || true
 }
 
-# Ports of the other manager's nodes on this machine; each knows only its own state.
+# Ports of the other manager's nodes on this machine; each knows only its own
+# state. Fails when that manager is installed but does not answer.
 firewall_sibling_ports() {
   local cli="$SBM_BIN_DIR/${SBM_SIBLING_CLI:-}"
   [[ -n ${SBM_SIBLING_CLI:-} && -x "$cli" ]] && grep -qs SBM_LIB "$cli" || return 0
   timeout 20 "$cli" firewall ports --json 2>/dev/null |
-    jq -r 'if type=="array" then .[] | select((.port|type)=="number" and (.transport=="tcp" or .transport=="udp")) | "\(.port)\t\(.transport)" else empty end' 2>/dev/null || true
+    jq -nr 'input | if type=="array" then .[] | select((.port|type)=="number" and (.transport=="tcp" or .transport=="udp")) | "\(.port)\t\(.transport)" else error("no list") end' 2>/dev/null
 }
 
 # UFW rules that open plain ports to everyone, as ufw prints them ("allow 22/tcp"); the rest.
@@ -344,7 +345,7 @@ firewall_docker_port_open() {
 firewall_ports_json() {
   local listening docker ssh nodes rules other active=false port kind name open=''
   listening=$(firewall_listening_ports) || die '无法读取本机正在监听的端口（缺少 ss 或 netstat）。'
-  docker=$(firewall_docker_ports); ssh=$(firewall_ssh_keys); nodes=$(firewall_node_keys)
+  docker=$(firewall_docker_ports); ssh=$(firewall_ssh_keys); nodes=$(firewall_node_keys || true)
   rules=$(firewall_ufw_plain_rules | firewall_rule_ports); other=$(firewall_ufw_other_rules)
   if LC_ALL=C ufw status 2>/dev/null | pipe_has -i '^status: active'; then active=true; fi
   while IFS=$'\t' read -r port kind name; do
@@ -490,6 +491,7 @@ firewall_undo_prepare() {
   for tool in iptables ip6tables; do
     "$tool" -S 2>/dev/null | sed -n "s/^-P \([A-Z]*\) \([A-Z]*\)$/$tool \1 \2/p" >>"$dir/policies" || true
   done
+  cat /proc/sys/kernel/random/boot_id >"$dir/boot" 2>/dev/null || true
   printf '%s\n' "$stamp" >"$dir/stamp" || return 1
   command="$SBM_BIN_DIR/sb"
   [[ -x "$command" ]] || { log_error "找不到 $command，无法安排自动撤销。"; return 1; }
@@ -498,6 +500,18 @@ firewall_undo_prepare() {
   command_exists setsid || { log_error '无法安排自动撤销（缺少 setsid）。'; return 1; }
   # shellcheck disable=SC2016
   setsid sh -c 'sleep "$1"; exec "$2" firewall undo "$3"' sh "$SBM_FIREWALL_UNDO_SECONDS" "$command" "$stamp" </dev/null >/dev/null 2>&1 &
+}
+
+# The timer does not survive a reboot. Maintenance, which runs after every
+# start and every 15 minutes, undoes what was neither confirmed nor undone.
+firewall_undo_overdue() {
+  local dir stamp boot
+  dir=$(firewall_pending_dir); stamp=$(cat "$dir/stamp" 2>/dev/null || true)
+  [[ "$stamp" =~ ^[0-9]+-[0-9]+$ && -s "$dir/boot" ]] || return 0
+  boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)
+  if [[ "$boot" == "$(<"$dir/boot")" ]] && (( $(date +%s) < ${stamp%-*} + SBM_FIREWALL_UNDO_SECONDS + 60 )); then return 0; fi
+  log_warn '防火墙改动一直没有确认，现在撤销。'
+  firewall_undo "$stamp"
 }
 
 firewall_undo() {
@@ -534,7 +548,7 @@ firewall_confirm() {
 # firewall_only ASSUME_YES DRY_RUN LIST: what is open afterwards is SSH, 80,
 # 443, the nodes of both managers and LIST ("8080/tcp,5000:5100/udp", or none).
 firewall_only() {
-  local assume_yes=$1 dry_run=$2 list=$3 want key port rule dir docker closed=''
+  local assume_yes=$1 dry_run=$2 list=$3 want nodes key port rule dir docker closed=''
   local -a ports=()
   [[ ${EUID:-$(id -u)} -eq 0 ]] || die '配置 UFW 需要 root 权限。'
   [[ "$list" == none ]] && list=''
@@ -548,7 +562,8 @@ firewall_only() {
     die '上一次防火墙改动还在等待确认：执行 sb firewall confirm 保留，或 sb firewall undo 撤销。'
   fi
   if service_active firewalld.service 2>/dev/null; then die 'firewalld 正在运行，不能同时启用 UFW。'; fi
-  want=$({ firewall_ssh_keys; printf '%s\n' 80/tcp 443/tcp 443/udp; firewall_node_keys; printf '%s\n' "${ports[@]}"; } | sed '/^$/d' | sort -u -t/ -k1,1n -k2,2)
+  nodes=$(firewall_node_keys) || die "读不到本机另一个脚本（${SBM_SIBLING_CLI:-}）的节点端口，继续会把它们关掉；没有改动防火墙。"
+  want=$({ firewall_ssh_keys; printf '%s\n' 80/tcp 443/tcp 443/udp "$nodes"; printf '%s\n' "${ports[@]}"; } | sed '/^$/d' | sort -u -t/ -k1,1n -k2,2)
   docker=$(firewall_docker_ports)
   printf '将只开放：%s\n' "$(paste -sd' ' <<<"$want")"
   while IFS= read -r rule; do

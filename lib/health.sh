@@ -83,47 +83,47 @@ health_node_runtime() {
   done < <(node_transport_kinds "$runtime_node")
 }
 
+# LISTENING: IDs of nodes already seen listening, which are not probed again.
 health_collect_json() {
-  local enabled node id cert domain path days warn_days mode severity code message
+  local listening=" ${1:-} " enabled node id domain path days warn_days mode severity code message substore nginx nginx_port metered
+  IFS=$'\t' read -r enabled mode substore warn_days nginx nginx_port metered < <(jq -r '[([.nodes[]? | select(.enabled==true)] | length),
+    (.tunnel.mode // "none"), (.substore.enabled // false), (.health.certificate_warn_days // 21), (.nginx_stream.enabled // false), (.nginx_stream.port // 443),
+    ([.nodes[]? | select(.enabled==true and .traffic.enabled==true)] | length)] | @tsv' "$SBM_STATE")
   {
     if [[ "$SBM_SKIP_INIT" != 1 ]]; then
-      enabled=$(state_enabled_count)
-      if state_runtime_required && ! service_active "$SBM_SERVICE"; then
+      if ! service_active "$SBM_SERVICE" && state_runtime_required; then
         health_issue error singbox_inactive "$SBM_CORE_LABEL" "存在启用节点或 API，但 $SBM_CORE_LABEL 服务未运行。"
       fi
       # xray-manager has always reported its stopped core under this second code as well.
-      if declare -F xray_runtime_required >/dev/null 2>&1 && xray_runtime_required && ! service_active "$SBM_SERVICE"; then
+      if declare -F xray_runtime_required >/dev/null 2>&1 && ! service_active "$SBM_SERVICE" && xray_runtime_required; then
         health_issue error xray_inactive xray '存在启用的 VLESS 节点，但 Xray 服务未运行。'
       fi
-      while IFS= read -r node; do
-        [[ $(state_node_engine "$node") != disabled ]] || continue
-        id=$(jq -r '.id' <<<"$node")
+      while IFS= read -r id; do
+        [[ "$listening" != *" $id "* ]] || continue
+        node=$(state_get_node "$id")
+        [[ -n "$node" && $(state_node_engine "$node") != disabled ]] || continue
         health_node_runtime "$node" || health_issue error "node_not_listening:$id" node "节点 $id 的监听端口未就绪。"
-      done < <(state_enabled_nodes "$SBM_STATE")
-      if nginx_stream_state_enabled "$SBM_STATE"; then
+      done < <(state_enabled_nodes "$SBM_STATE" | jq -r '.id')
+      if [[ "$nginx" == true ]]; then
         if ! service_active "$(mux_service)"; then
           health_issue error mux_inactive mux "TCP/SNI 复用已启用但服务未运行（$(mux_backend_label)）。"
-        elif ! host_port_in_use tcp "$(jq -r '.nginx_stream.port' "$SBM_STATE")"; then
+        elif ! host_port_in_use tcp "$nginx_port"; then
           health_issue error mux_not_listening mux 'TCP/SNI 复用公网端口未就绪。'
         fi
       fi
       while IFS=$'\t' read -r severity code message; do
         [[ -n "$code" ]] && health_issue "$severity" "$code" reality "$message"
       done < <(reality_origin_problems)
-      mode=$(jq -r '.tunnel.mode' "$SBM_STATE")
       if [[ "$mode" != none ]] && ! service_active "$SBM_TUNNEL_SERVICE"; then
         health_issue error tunnel_inactive cloudflared 'Cloudflare Tunnel 已配置但服务未运行。'
       fi
-      if [[ $(jq -r '.substore.enabled // false' "$SBM_STATE") == true ]] && ! service_active "$SBM_SUBSTORE_SERVICE"; then
+      if [[ "$substore" == true ]] && ! service_active "$SBM_SUBSTORE_SERVICE"; then
         health_issue error substore_inactive substore 'Sub-Store 已启用但服务未运行。'
       fi
     fi
 
-    warn_days=$(jq -r '.health.certificate_warn_days // 21' "$SBM_STATE")
-    while IFS= read -r cert; do
-      [[ -n "$cert" ]] || continue
-      domain=$(jq -r '.domain' <<<"$cert")
-      path=$(jq -r '.certificate_path // empty' <<<"$cert")
+    while IFS=$'\t' read -r domain path; do
+      [[ -n "$domain" ]] || continue
       [[ -s "$path" ]] || path="$SBM_CERTS/$domain/fullchain.pem"
       if [[ ! -s "$path" ]]; then
         health_issue error "certificate_missing:$domain" certificate "证书文件缺失：$domain。"
@@ -134,7 +134,7 @@ health_collect_json() {
       elif (( days <= warn_days )); then
         health_issue warning "certificate_expiring:$domain" certificate "证书 $domain 剩余 $days 天。"
       fi
-    done < <(jq -c '.certificates[]?' "$SBM_STATE")
+    done < <(jq -r '.certificates[]? | [.domain, (.certificate_path // "")] | @tsv' "$SBM_STATE")
 
     if [[ $(host_ufw_state) == inactive ]]; then
       health_issue warning ufw_inactive ufw 'UFW 已安装但未启用。'
@@ -142,7 +142,7 @@ health_collect_json() {
     if [[ $(host_f2b_state) == inactive ]]; then
       health_issue warning fail2ban_sshd_inactive fail2ban 'Fail2ban 的 sshd jail 未运行。'
     fi
-    if (( $(jq '[.nodes[]? | select(.enabled==true and .traffic.enabled==true)] | length' "$SBM_STATE") > 0 )); then
+    if (( metered > 0 )); then
       if ! command_exists nft; then
         health_issue error traffic_nft_missing traffic '流量控制已启用，但系统缺少 nft。'
       elif ! traffic_runtime_complete; then
