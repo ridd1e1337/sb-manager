@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.172
+
+- 防火墙可以选择放行哪些端口：`sb firewall ports --all` 列出所有对外端口，`sb firewall ufw --only <端口>` 只开放 SSH、80、443、节点和选中的端口，Docker 发布的端口也一并管住。3 分钟内没有 `sb firewall confirm` 就自动撤销。
+- 修复旧 UFW 规则残留时启用防火墙会断开整台机器的问题。
+- 修改节点的端口或传输方式后，它的 Cloudflare 隧道自动跟上；更新不了时撤回修改。
+- 分享用户可以只给 Cloudflare 节点（面板「分享」里的开关）。
+
 ## 0.1.0-alpha.171
 
 - 节点用户默认不能再通过节点访问这台机器自己的 127.0.0.1、内网和云厂商元数据地址；需要时用 `sb route private allow` 放开，分享用户始终禁止。端口转发、VPN 节点和按 IP 写的分流规则不受影响。

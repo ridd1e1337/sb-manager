@@ -28,13 +28,16 @@ guest_validate_state() {
         and (.name|type=="string" and length>0 and length<=64)
         and (.enabled|type=="boolean")
         and ((.blocked // [])|type=="array" and length<=40 and all(.[]; type=="string" and test("^[0-9a-f.:]{3,39}/[0-9]{1,3}$")))
+        and ((.only // "cf")=="cf")
         and (.mark|type=="number" and floor==. and .>=1 and .<=4095))
       and ((map(.id)|unique|length)==length) and ((map(.mark)|unique|length)==length))
   ' "$1" >/dev/null
 }
 
-# The wanted list as the panel sends it: [{id, name, enabled, blocked?}].
-# blocked: networks (CIDR) this guest may not connect from.
+# The wanted list as the panel sends it: [{id, name, enabled, blocked?, only?}].
+# blocked: networks (CIDR) this guest may not connect from. only "cf": the
+# guest exists on the nodes behind Cloudflare and nowhere else. The panel
+# sends it once it has seen summary.cf_nodes in the status.
 guest_read_want() {
   local raw
   raw=$(cat) || return 1
@@ -44,9 +47,11 @@ guest_read_want() {
         and (.id|type=="string" and test("^[a-z0-9]{1,16}$"))
         and ((.name // .id)|type=="string" and length>0 and length<=64 and (explode|all(.[]; .>=32 and .!=127)))
         and (.enabled|type=="boolean")
-        and ((.blocked // [])|type=="array" and length<=40 and all(.[]; type=="string" and test("^[0-9a-f.:]{3,39}/[0-9]{1,3}$"))))
+        and ((.blocked // [])|type=="array" and length<=40 and all(.[]; type=="string" and test("^[0-9a-f.:]{3,39}/[0-9]{1,3}$")))
+        and ((.only // "cf")=="cf"))
       and ((map(.id)|unique|length)==length)
-    then map({id, name:(.name // .id), enabled} + (if ((.blocked // [])|length)>0 then {blocked:(.blocked|unique)} else {} end))
+    then map({id, name:(.name // .id), enabled} + (if ((.blocked // [])|length)>0 then {blocked:(.blocked|unique)} else {} end)
+      + (if .only=="cf" then {only} else {} end))
     else error("bad list") end' <<<"$raw" 2>/dev/null \
     || { log_error '名单格式无效：需要 [{"id":"小写字母数字","name":"…","enabled":true}]。'; return 1; }
 }
@@ -64,12 +69,13 @@ guest_plan() {
           | .used += [$n] | .out += [$g + {mark:$n}] end) | .out) as $guests
     | ($guests | map({key:("guest-"+.id), value:.}) | from_entries) as $by
     | (if ($guests|length)==0 then del(.guests) else .guests=$guests end)
-    | .nodes |= map((if ($guests|length)>0 and (.substore_sync // "")!="off" then guest_ready else . end) | . as $n
+    | .nodes |= map((if any($guests[]; .only!="cf") and (.substore_sync // "")!="off" then guest_ready else . end) | . as $n
         | (guest_ok and ((.substore_sync // "")!="off")) as $ok
+        | (if guest_cf then $guests else [$guests[] | select(.only!="cf")] end) as $here
         | .users = ([.users[] | if (.id|startswith("guest-")|not) then .
-              elif $ok and $by[.id]!=null then .name=.id | .enabled=$by[.id].enabled | del(.limits)
+              elif $ok and $by[.id]!=null and (($by[.id].only!="cf") or ($n|guest_cf)) then .name=.id | .enabled=$by[.id].enabled | del(.limits)
               else empty end]
-            + (if $ok then [$guests[] | ("guest-"+.id) as $u | select(any($n.users[]; .id==$u)|not)
+            + (if $ok then [$here[] | ("guest-"+.id) as $u | select(any($n.users[]; .id==$u)|not)
                 | {id:$u, name:$u, enabled, created_at:$now}] else [] end)))
   ' "$state"
 }

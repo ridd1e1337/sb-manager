@@ -84,6 +84,7 @@ status_collect_json_unlocked() {
   jq -n --arg now "$(now_iso)" --arg version "$SBM_VERSION" --arg init "$(init_system_label)" \
     --arg sb_ver "$sb_ver" --arg service_state "$service_state" --arg cf_ver "$cf_ver" \
     --arg openlist_ver "$openlist_ver" --arg openlist_state "$openlist_state" \
+    --argjson cf_nodes "$(jq "$SBM_GUEST_JQ_OK"'[.nodes[]? | select(.enabled==true and (.substore_sync // "")!="off" and guest_cf and guest_ok)] | length' "$SBM_STATE")" \
     --arg cf_preferred "$(jq -r '.cf_panel // ""' "$SBM_STATE")" --arg tunnel_mode "$tunnel_mode" --arg tunnel_state "$tunnel_state" --arg nginx_state "$nginx_state" \
     --arg mux_backend "$(mux_backend)" \
     --argjson nginx_port "$(jq -r '.nginx_stream.port // 443' "$SBM_STATE")" --arg traffic_state "$traffic_state" \
@@ -93,7 +94,7 @@ status_collect_json_unlocked() {
     --argjson substore "$(jq -c '.substore // {enabled:false}' "$SBM_STATE")" --argjson shaping "$(jq -c '.shaping // {enabled:false}' "$SBM_STATE")" \
     --argjson groups "$(jq '(.traffic_groups // [])|length' "$SBM_STATE")" '
     {manager:{version:$version,checked_at:$now,init_system:$init},
-     summary:{cf_preferred:$cf_preferred,nodes:($nodes|length),enabled_nodes:$enabled_count,certificates:($certs|length),issues:($issues|length),
+     summary:{cf_preferred:$cf_preferred,cf_nodes:$cf_nodes,nodes:($nodes|length),enabled_nodes:$enabled_count,certificates:($certs|length),issues:($issues|length),
        errors:([$issues[]|select(.severity=="error")]|length),warnings:([$issues[]|select(.severity=="warning")]|length)},
      components:{
        sing_box:{version:(if $sb_ver=="" then null else $sb_ver end),state:$service_state,pending_version:(if $pending=="" then null else $pending end)},

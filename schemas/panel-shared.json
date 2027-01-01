@@ -1578,6 +1578,18 @@
    },
    "actions": [
     {
+     "label": "选择放行端口",
+     "args": [
+      "firewall",
+      "ports",
+      "--all"
+     ],
+     "show": true,
+     "menu": false,
+     "primary": true,
+     "choose": "ufw_inactive"
+    },
+    {
      "label": "在 UFW 放行节点端口",
      "args": [
       "firewall",
@@ -1653,7 +1665,30 @@
     "--listening",
     "--dry-run"
    ],
-   "note": "先放行 SSH、节点端口和这台机器上正在对外使用的所有端口，再启用 UFW，现有服务不会中断。以后新开的端口需要另外放行。已经由云厂商安全组管理端口的机器可以不启用。"
+   "note": "先放行 SSH、节点端口和这台机器上正在对外使用的所有端口，再启用 UFW，现有服务不会中断。以后新开的端口需要另外放行。已经由云厂商安全组管理端口的机器可以不启用。",
+   "choose": {
+    "cmd": [
+     "firewall",
+     "ports",
+     "--all",
+     "--json"
+    ],
+    "args": [
+     "firewall",
+     "ufw",
+     "--only",
+     "{ports}",
+     "--yes"
+    ],
+    "confirm": [
+     "firewall",
+     "confirm"
+    ],
+    "undo": [
+     "firewall",
+     "undo"
+    ]
+   }
   },
   "fail2ban_sshd_inactive": {
    "label": "启用 Fail2ban",

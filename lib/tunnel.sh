@@ -369,6 +369,59 @@ tunnel_new() {
   node_share "$id" 0 || true
 }
 
+# Tells Cloudflare where the tunnel's hostname goes on this machine.
+_tunnel_auto_route() {
+  local account=$1 tunnel_id=$2 domain=$3 port=$4 payload
+  payload=$(jq -cn --arg host "$domain" --arg service "$(tunnel_origin_url "$port")" --argjson h2 "$(tunnel_origin_h2 "$port" && echo true || echo false)" \
+    '{config:{ingress:[({hostname:$host,service:$service} + (if $h2 then {originRequest:{noTLSVerify:true,http2Origin:true}} else {} end)),{service:"http_status:404"}]}}') || return 1
+  cloudflare_dns_api PUT "accounts/$account/cfd_tunnel/$tunnel_id/configurations" "$payload" >/dev/null
+}
+
+# Where the tunnel reaches node ID now; empty when no tunnel points at it.
+# An edit asks before and hands the answer to tunnel_follow_node afterwards.
+tunnel_node_origin() {
+  local port
+  port=$(jq -r --arg id "$1" 'select((.tunnel.mode // "none")=="fixed" or .tunnel.mode=="quick") | select(.tunnel.node_id==$id)
+    | .nodes[] | select(.id==$id) | .port' "$SBM_STATE") || return 0
+  [[ -z "$port" ]] || tunnel_origin_url "$port"
+}
+
+# tunnel_follow_node ID BEFORE: after an edit of the node its tunnel leads to
+# the new port and way of speaking (HTTP, or HTTPS with HTTP/2). Runs inside
+# the edit's transaction: when Cloudflare cannot be told, the edit is undone.
+tunnel_follow_node() {
+  local id=$1 before=$2 now mode domain account zone tunnel_id old i
+  [[ -n "$before" ]] || return 0
+  now=$(tunnel_node_origin "$id")
+  [[ -n "$now" && "$now" != "$before" ]] || return 0
+  IFS=$'\t' read -r mode domain account zone tunnel_id < <(jq -r '.tunnel | [.mode, (.domain // "-"), (.auto.account // "-"), (.auto.zone // "-"), (.auto.tunnel_id // "-")] | @tsv' "$SBM_STATE")
+  if [[ "$mode" == quick ]]; then
+    write_tunnel_unit quick "$id" || return 1
+    [[ "$SBM_SKIP_INIT" != 1 ]] || return 0
+    tunnel_start_enabled || { log_error 'Quick Tunnel 未能按新设置启动，节点修改已撤回。'; return 1; }
+    old=$domain
+    for ((i=0; i<30; i++)); do
+      domain=$(tunnel_extract_domain || true)
+      [[ -z "$domain" || "$domain" == "$old" ]] || break
+      sleep 1
+    done
+    if [[ -n "$domain" && "$domain" != "$old" ]]; then
+      _tunnel_update_state quick "$id" "$domain" "$domain" || return 1
+      log_ok "临时隧道已跟上，新域名：$domain"
+    else log_warn '临时隧道的新域名还没有出现，稍后会自动更新。'; fi
+    return 0
+  fi
+  if [[ ! "$account" =~ ^[a-fA-F0-9]{32}$ || ! "$tunnel_id" =~ ^[a-fA-F0-9-]{36}$ ]]; then
+    log_warn "隧道 $domain 是手工建的：请在 Cloudflare 把 Service URL 改为 $now$([[ "$now" != https:* ]] || printf '，并打开 No TLS Verify 和 HTTP2 connection')，否则节点连不上。"
+    return 0
+  fi
+  [[ -s "$SBM_CF_DNS_ENV" ]] || { log_error "节点的隧道需要一起更新，但没有保存 Cloudflare API Token；节点修改已撤回。先执行 sb cert setup-cloudflare。"; return 1; }
+  cert_load_cloudflare_env
+  _tunnel_auto_route "$account" "$tunnel_id" "$domain" "$(jq -r --arg id "$id" '.nodes[]|select(.id==$id)|.port' "$SBM_STATE")" ||
+    { log_error 'Cloudflare 隧道更新失败，节点修改已撤回。API Token 需要权限：账户 → Cloudflare Tunnel → 编辑。'; return 1; }
+  log_ok "隧道已跟上：$domain → $now"
+}
+
 _tunnel_auto_finish() {
   local account=$1 zone=$2 tunnel_id=$3 domain=$4 port=$5 token=$6 response payload tmp
   if [[ -z "$token" ]]; then
@@ -376,9 +429,7 @@ _tunnel_auto_finish() {
     token=$(jq -r '.result // "" | strings' <<<"$response")
   fi
   [[ "$token" =~ ^[A-Za-z0-9_=+/-]{20,}$ ]] || { log_error 'Cloudflare 没有返回隧道令牌。'; return 1; }
-  payload=$(jq -cn --arg host "$domain" --arg service "$(tunnel_origin_url "$port")" --argjson h2 "$(tunnel_origin_h2 "$port" && echo true || echo false)" \
-    '{config:{ingress:[({hostname:$host,service:$service} + (if $h2 then {originRequest:{noTLSVerify:true,http2Origin:true}} else {} end)),{service:"http_status:404"}]}}') || return 1
-  cloudflare_dns_api PUT "accounts/$account/cfd_tunnel/$tunnel_id/configurations" "$payload" >/dev/null || return 1
+  _tunnel_auto_route "$account" "$tunnel_id" "$domain" "$port" || return 1
   payload=$(jq -cn --arg name "$domain" --arg content "$tunnel_id.cfargotunnel.com" \
     '{type:"CNAME",name:$name,content:$content,ttl:1,proxied:true,comment:"sb-manager:tunnel"}') || return 1
   cloudflare_dns_api POST "zones/$zone/dns_records" "$payload" >/dev/null || return 1

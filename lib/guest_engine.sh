@@ -32,6 +32,8 @@ SBM_GUEST_JQ_OK='
   def guest_ok:
     (.protocol|IN("anytls","hysteria2","trojan","tuic","vless","vmess","hysteria","naive","vmess-ws-cf","vless-ws-cf"))
     or (.protocol=="shadowsocks" and (.credential_mode // "legacy")=="multi");
+  # Behind Cloudflare (tunnel_node_supported).
+  def guest_cf: (.protocol|endswith("-cf"));
   # Shadowsocks 2022 with AES can hold several users once it has a server key.
   def guest_ready:
     if .protocol=="shadowsocks" and .enabled==true and (.credential_mode // "legacy")=="legacy"

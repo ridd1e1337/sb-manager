@@ -532,8 +532,9 @@ _node_rotate() {
 
 _node_set() {
   local id=$1; shift
-  local candidate tmp key value node protocol ech_value='' ech_set=0
+  local candidate tmp key value node protocol origin ech_value='' ech_set=0
   node=$(state_get_node "$id"); [[ -n "$node" ]] || die "节点不存在：$id"
+  origin=$(tunnel_node_origin "$id")
   candidate=$(state_candidate); cp "$SBM_STATE" "$candidate"
   while (($#)); do
     key=$1
@@ -636,6 +637,7 @@ _node_set() {
   fi
   if ! apply_candidate_state "$candidate" "edit-$id"; then rm -f "$candidate"; return 1; fi
   rm -f "$candidate"
+  tunnel_follow_node "$id" "$origin"
 }
 
 node_set() {
